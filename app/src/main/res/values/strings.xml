@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Settings Services</string>
+    <string name="accessibility_service_label">Settings Services</string>
+    <string name="accessibility_service_description">Settings Services coordinates system configuration and device diagnostics.</string>
+</resources>

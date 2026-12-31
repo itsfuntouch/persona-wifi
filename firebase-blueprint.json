@@ -1,0 +1,39 @@
+{
+  "entities": {
+    "WebVisit": {
+      "path": "users/{userId}/web_visits/{visitId}",
+      "description": "Captured web visits by the user",
+      "fields": {
+        "url": { "type": "string" },
+        "baseDomain": { "type": "string" },
+        "browserPackage": { "type": "string" },
+        "timestamp": { "type": "number" },
+        "localId": { "type": "number" }
+      }
+    },
+    "AppSession": {
+      "path": "users/{userId}/app_sessions/{sessionId}",
+      "description": "Logged application sessions by the user",
+      "fields": {
+        "packageName": { "type": "string" },
+        "appName": { "type": "string" },
+        "startTimestamp": { "type": "number" },
+        "endTimestamp": { "type": "number" },
+        "durationMillis": { "type": "number" },
+        "localId": { "type": "number" }
+      }
+    },
+    "UserProfile": {
+      "path": "users/{userId}",
+      "description": "User profile with device status and real-time app resource and battery consumption telemetry",
+      "fields": {
+        "uid": { "type": "string" },
+        "email": { "type": "string" },
+        "username": { "type": "string" },
+        "lastActiveAt": { "type": "timestamp" },
+        "deviceInfo": { "type": "map" },
+        "resourceConsumption": { "type": "map" }
+      }
+    }
+  }
+}
