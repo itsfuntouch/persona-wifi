@@ -47,7 +47,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
 
     private val database = PersonaDatabase.getInstance(application)
     private val repository = PersonaRepository.getInstance(application)
-    val authManager = AuthManager()
+    val authManager = AuthManager(application)
     private val syncManager = FirestoreSyncManager(application, database)
     private val userSettings = UserSettingsManager.getInstance(application)
     private val deviceMonitor = DeviceStatusMonitor.getInstance(application)

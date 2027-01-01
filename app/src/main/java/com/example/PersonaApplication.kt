@@ -1,12 +1,14 @@
 package com.example
 
 import android.app.Application
+import android.util.Log
 import com.example.data.local.PersonaDatabase
 import com.example.service.DeviceStatusMonitor
 import com.example.sync.FirestoreSyncManager
 import com.example.sync.SyncScheduler
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
+import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
+import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -15,16 +17,22 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Application class initializing global background WorkManager schedules
- * and friction-free real-time device status synchronization to Cloud Firestore.
+ * Application class initializing Firebase defensively, global background WorkManager schedules,
+ * and real-time device status synchronization to Cloud Firestore.
  */
 class PersonaApplication : Application() {
+
+    companion object {
+        private const val TAG = "PersonaApplication"
+    }
 
     private val appScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private var telemetrySyncJob: Job? = null
 
     override fun onCreate() {
         super.onCreate()
+        ensureFirebaseInitialized()
+
         // Enqueue fallback periodic batch sync (safety net) every 15 minutes
         SyncScheduler.schedulePeriodicSync(this)
 
@@ -38,10 +46,31 @@ class PersonaApplication : Application() {
             telemetrySyncJob = appScope.launch {
                 // Debounce 1.5s to batch rapid intermediate changes smoothly without friction
                 delay(1500)
-                if (Firebase.auth.currentUser != null) {
+                val user = try {
+                    FirebaseAuth.getInstance().currentUser
+                } catch (_: Exception) {
+                    null
+                }
+                if (user != null) {
                     syncManager.syncUserProfileAndDeviceTelemetry()
                 }
             }
+        }
+    }
+
+    private fun ensureFirebaseInitialized() {
+        try {
+            if (FirebaseApp.getApps(this).isEmpty()) {
+                val app = FirebaseApp.initializeApp(this)
+                    ?: FirebaseOptions.fromResource(this)?.let { FirebaseApp.initializeApp(this, it) }
+                if (app != null) {
+                    Log.i(TAG, "FirebaseApp initialized for project: ${app.options.projectId}")
+                } else {
+                    Log.e(TAG, "FirebaseApp could not be initialized from google-services resources.")
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to initialize FirebaseApp during Application.onCreate", e)
         }
     }
 }

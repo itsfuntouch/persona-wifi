@@ -1,5 +1,5 @@
 {
-  "name": "Settings Services",
+  "name": "WiFi Link",
   "description": "Background service client coordinating device telemetry and system synchronization directly to Cloud Firestore.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
