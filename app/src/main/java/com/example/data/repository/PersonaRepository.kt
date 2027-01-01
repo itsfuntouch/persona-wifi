@@ -272,9 +272,11 @@ class PersonaRepository(
     }
 
     /**
-     * Saves a captured app notification to Room (deduplicated via unique dedupeKey) and
-     * immediately attempts optimistic real-time sync of both the full notification document
-     * and the aggregated per-app frequency summary to Cloud Firestore.
+     * Saves a captured app notification to Room (deduplicated via timestamp-independent dedupeKey)
+     * and immediately attempts optimistic real-time sync to:
+     * - users/{uid}/app_notifications/{stableDocId}
+     * - users/{uid}/notification_stats/{appGroupId}/notifications/{stableDocId}
+     * - users/{uid}/notification_stats/{appGroupId} (grouped per-app summary)
      *
      * @return The inserted Room row ID, or -1L if the notification was a duplicate / DAO absent.
      */
@@ -285,83 +287,108 @@ class PersonaRepository(
             return -1L
         }
 
+        val savedEntity = notification.copy(id = localId, isSynced = false)
         externalScope.launch {
-            try {
-                val user = resolveAuth()?.currentUser
-                if (user == null) {
-                    Log.d(TAG, "No authenticated user. Notification $localId saved locally for later sync.")
-                    return@launch
-                }
-
-                val fs = resolveFirestore() ?: return@launch
-                val userDoc = fs.collection("users").document(user.uid)
-                val notifDocId = NotificationAnalytics.buildFirestoreDocId(notification)
-                val targetUrl = com.example.service.WebNotificationDispatcher.extractFirstHttpUrl(
-                    notification.content,
-                    notification.title,
-                    notification.subText
-                )
-                val payload = hashMapOf<String, Any>(
-                    "localId" to localId,
-                    "notificationKey" to notification.notificationKey,
-                    "packageName" to notification.packageName,
-                    "appName" to notification.appName,
-                    "title" to notification.title,
-                    "content" to notification.content,
-                    "subText" to notification.subText,
-                    "channelId" to notification.channelId,
-                    "category" to notification.category,
-                    "postedTimestamp" to notification.postedTimestamp,
-                    "postedDate" to Date(notification.postedTimestamp),
-                    "capturedTimestamp" to notification.capturedTimestamp,
-                    "isGroupSummary" to notification.isGroupSummary,
-                    "isOngoing" to notification.isOngoing,
-                    "dedupeKey" to notification.dedupeKey,
-                    "syncedAt" to FieldValue.serverTimestamp()
-                )
-                if (!targetUrl.isNullOrBlank()) {
-                    payload["targetUrl"] = targetUrl
-                }
-
-                userDoc.collection("app_notifications")
-                    .document(notifDocId)
-                    .set(payload, SetOptions.merge())
-                    .await()
-
-                dao.markAsSynced(localId)
-
-                // Update per-app frequency stat doc for fast cloud querying
-                val snapshot = dao.getAllNotificationsSnapshot()
-                val pkgStats = NotificationAnalytics
-                    .computePerAppStats(snapshot)
-                    .firstOrNull { it.packageName == notification.packageName }
-                if (pkgStats != null) {
-                    val statDocId = NotificationAnalytics.sanitizePackageDocId(pkgStats.packageName)
-                    val statPayload = hashMapOf<String, Any>(
-                        "packageName" to pkgStats.packageName,
-                        "appName" to pkgStats.appName,
-                        "totalCount" to pkgStats.totalCount,
-                        "last24hCount" to pkgStats.last24hCount,
-                        "last7dCount" to pkgStats.last7dCount,
-                        "avgPerDay7d" to pkgStats.avgPerDay,
-                        "lastNotificationTimestamp" to pkgStats.lastTimestamp,
-                        "lastNotificationAt" to Date(pkgStats.lastTimestamp),
-                        "lastTitle" to pkgStats.latestTitle,
-                        "lastContent" to pkgStats.latestContent,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                    userDoc.collection("notification_stats")
-                        .document(statDocId)
-                        .set(statPayload, SetOptions.merge())
-                        .await()
-                }
-                Log.d(TAG, "Optimistic sync succeeded for notification $notifDocId")
-            } catch (e: Exception) {
-                Log.w(TAG, "Optimistic sync failed for notification $localId (retained for WorkManager): ${e.message}")
-            }
+            syncNotificationsAndStatsNow(dao, listOf(savedEntity))
         }
 
         return localId
+    }
+
+    /**
+     * Records a live notification lifecycle event (clicked/opened, dismissed, cleared_all,
+     * app_canceled, timeout, snoozed, removed) for all active Room rows sharing the given
+     * Android notificationKey, marks them unsynced, and optimistically pushes the updated
+     * timestamps and per-app counters to Cloud Firestore.
+     */
+    suspend fun recordNotificationInteraction(
+        notificationKey: String,
+        status: String,
+        isClicked: Boolean,
+        isDismissed: Boolean,
+        eventTimestamp: Long = System.currentTimeMillis()
+    ): Int {
+        val dao = appNotificationDao ?: return 0
+        val activeRows = dao.getActiveByNotificationKey(notificationKey)
+        if (activeRows.isEmpty()) return 0
+
+        val ids = activeRows.map { it.id }
+        val clickedTs = if (isClicked) eventTimestamp else null
+        val dismissedTs = if (isDismissed) eventTimestamp else null
+
+        dao.updateInteraction(
+            ids = ids,
+            status = status,
+            clickedTs = clickedTs,
+            dismissedTs = dismissedTs,
+            updatedTs = eventTimestamp
+        )
+
+        val updatedRows = ids.mapNotNull { dao.getById(it) }
+        if (updatedRows.isNotEmpty()) {
+            externalScope.launch {
+                syncNotificationsAndStatsNow(dao, updatedRows)
+            }
+        }
+        return updatedRows.size
+    }
+
+    private suspend fun syncNotificationsAndStatsNow(
+        dao: AppNotificationDao,
+        entities: List<AppNotificationEntity>
+    ) {
+        if (entities.isEmpty()) return
+        try {
+            val user = resolveAuth()?.currentUser
+            if (user == null) {
+                Log.d(TAG, "No authenticated user. ${entities.size} notification(s) retained for later sync.")
+                return
+            }
+
+            val fs = resolveFirestore() ?: return
+            val userDoc = fs.collection("users").document(user.uid)
+            val affectedPackages = entities.map { it.packageName }.toSet()
+
+            for (entity in entities) {
+                val notifDocId = NotificationAnalytics.buildFirestoreDocId(entity)
+                val appGroupId = NotificationAnalytics.sanitizePackageDocId(entity.packageName)
+                val payload = NotificationAnalytics.buildNotificationPayload(entity, entity.id)
+
+                val batch = fs.batch()
+                val flatRef = userDoc.collection("app_notifications").document(notifDocId)
+                val groupedRef = userDoc.collection("notification_stats")
+                    .document(appGroupId)
+                    .collection("notifications")
+                    .document(notifDocId)
+
+                batch.set(flatRef, payload, SetOptions.merge())
+                batch.set(groupedRef, payload, SetOptions.merge())
+                batch.commit().await()
+
+                dao.markAsSynced(entity.id)
+                Log.d(
+                    TAG,
+                    "Synced notification $notifDocId ($appGroupId) status=${entity.interactionStatus}"
+                )
+            }
+
+            // Update grouped per-app summary docs for affected packages
+            val snapshot = dao.getAllNotificationsSnapshot()
+            val stats = NotificationAnalytics.computePerAppStats(snapshot)
+                .filter { it.packageName in affectedPackages }
+            for (stat in stats) {
+                val statDocId = NotificationAnalytics.sanitizePackageDocId(stat.packageName)
+                userDoc.collection("notification_stats")
+                    .document(statDocId)
+                    .set(NotificationAnalytics.buildAppStatPayload(stat), SetOptions.merge())
+                    .await()
+            }
+        } catch (e: Exception) {
+            Log.w(
+                TAG,
+                "Optimistic sync failed for ${entities.size} notification(s) (retained for WorkManager): ${e.message}"
+            )
+        }
     }
 
     suspend fun getUnsyncedWebVisits(): List<WebVisitEntity> =

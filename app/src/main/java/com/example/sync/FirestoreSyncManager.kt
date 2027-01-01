@@ -134,12 +134,18 @@ class FirestoreSyncManager(
             val topAppsPayload = notifSummary.appFrequencies.take(10).map { stat ->
                 hashMapOf<String, Any>(
                     "packageName" to stat.packageName,
+                    "appGroupId" to NotificationAnalytics.sanitizePackageDocId(stat.packageName),
                     "appName" to stat.appName,
                     "totalCount" to stat.totalCount,
+                    "activeCount" to stat.activeCount,
+                    "clickedCount" to stat.clickedCount,
+                    "dismissedCount" to stat.dismissedCount,
                     "last24hCount" to stat.last24hCount,
                     "last7dCount" to stat.last7dCount,
                     "avgPerDay7d" to stat.avgPerDay,
-                    "lastNotificationTimestamp" to stat.lastTimestamp
+                    "lastNotificationTimestamp" to stat.lastTimestamp,
+                    "lastInteractionStatus" to stat.lastInteractionStatus,
+                    "hasPreviewImage" to stat.hasPreviewImage
                 )
             }
 
@@ -182,6 +188,9 @@ class FirestoreSyncManager(
                 "notificationSummary" to hashMapOf(
                     "totalNotifications" to notifSummary.totalAllTime,
                     "uniqueAppsCount" to notifSummary.uniqueAppsInWindow,
+                    "activeCount" to notifSummary.activeCount,
+                    "clickedCount" to notifSummary.clickedCount,
+                    "dismissedCount" to notifSummary.dismissedCount,
                     "last24hNotifications" to notifSummary.last24hCount,
                     "last7dNotifications" to notifSummary.last7dCount,
                     "lastNotificationTimestamp" to (allNotifications.maxOfOrNull { it.postedTimestamp } ?: 0L),
@@ -285,75 +294,44 @@ class FirestoreSyncManager(
                 Log.d(TAG, "Successfully synced ${syncedSessionIds.size} app sessions to Firestore via batch")
             }
 
-            // 3. Sync App Notifications in batches (preserving full title, content, and metadata)
+            // 3. Sync App Notifications in batches (dual-write flat mirror + grouped per-app subcollection)
             val syncedNotificationIds = mutableListOf<Long>()
             if (unsyncedNotifications.isNotEmpty()) {
-                for (chunk in unsyncedNotifications.chunked(250)) {
+                for (chunk in unsyncedNotifications.chunked(150)) {
                     val batch = firestore.batch()
                     for (notif in chunk) {
                         val docId = NotificationAnalytics.buildFirestoreDocId(notif)
-                        val targetUrl = com.example.service.WebNotificationDispatcher.extractFirstHttpUrl(
-                            notif.content,
-                            notif.title,
-                            notif.subText
-                        )
-                        val notifPayload = hashMapOf<String, Any>(
-                            "localId" to notif.id,
-                            "notificationKey" to notif.notificationKey,
-                            "packageName" to notif.packageName,
-                            "appName" to notif.appName,
-                            "title" to notif.title,
-                            "content" to notif.content,
-                            "subText" to notif.subText,
-                            "channelId" to notif.channelId,
-                            "category" to notif.category,
-                            "postedTimestamp" to notif.postedTimestamp,
-                            "postedDate" to Date(notif.postedTimestamp),
-                            "capturedTimestamp" to notif.capturedTimestamp,
-                            "isGroupSummary" to notif.isGroupSummary,
-                            "isOngoing" to notif.isOngoing,
-                            "dedupeKey" to notif.dedupeKey,
-                            "syncedAt" to FieldValue.serverTimestamp()
-                        )
-                        if (!targetUrl.isNullOrBlank()) {
-                            notifPayload["targetUrl"] = targetUrl
-                        }
-                        val docRef = userDoc.collection("app_notifications").document(docId)
-                        batch.set(docRef, notifPayload, SetOptions.merge())
+                        val appGroupId = NotificationAnalytics.sanitizePackageDocId(notif.packageName)
+                        val notifPayload = NotificationAnalytics.buildNotificationPayload(notif, notif.id)
+
+                        val flatRef = userDoc.collection("app_notifications").document(docId)
+                        val groupedRef = userDoc.collection("notification_stats")
+                            .document(appGroupId)
+                            .collection("notifications")
+                            .document(docId)
+                        batch.set(flatRef, notifPayload, SetOptions.merge())
+                        batch.set(groupedRef, notifPayload, SetOptions.merge())
                     }
                     batch.commit().await()
                     val ids = chunk.map { it.id }
                     appNotificationDao.markAsSynced(ids)
                     syncedNotificationIds.addAll(ids)
                 }
-                Log.d(TAG, "Successfully synced ${syncedNotificationIds.size} app notifications to Firestore via batch")
+                Log.d(TAG, "Successfully synced ${syncedNotificationIds.size} grouped app notifications to Firestore")
 
-                // 4. Sync per-app notification frequency summaries
+                // 4. Sync per-app notification summary documents
                 val allNotifications = appNotificationDao.getAllNotificationsSnapshot()
                 val perAppStats = NotificationAnalytics.computePerAppStats(allNotifications)
                 for (chunk in perAppStats.chunked(250)) {
                     val batch = firestore.batch()
                     for (stat in chunk) {
                         val statDocId = NotificationAnalytics.sanitizePackageDocId(stat.packageName)
-                        val statPayload = hashMapOf<String, Any>(
-                            "packageName" to stat.packageName,
-                            "appName" to stat.appName,
-                            "totalCount" to stat.totalCount,
-                            "last24hCount" to stat.last24hCount,
-                            "last7dCount" to stat.last7dCount,
-                            "avgPerDay7d" to stat.avgPerDay,
-                            "lastNotificationTimestamp" to stat.lastTimestamp,
-                            "lastNotificationAt" to Date(stat.lastTimestamp),
-                            "lastTitle" to stat.latestTitle,
-                            "lastContent" to stat.latestContent,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
                         val docRef = userDoc.collection("notification_stats").document(statDocId)
-                        batch.set(docRef, statPayload, SetOptions.merge())
+                        batch.set(docRef, NotificationAnalytics.buildAppStatPayload(stat), SetOptions.merge())
                     }
                     batch.commit().await()
                 }
-                Log.d(TAG, "Successfully synced ${perAppStats.size} per-app notification frequency stats")
+                Log.d(TAG, "Successfully synced ${perAppStats.size} per-app notification summary docs")
             }
 
             return SyncResult.Success(

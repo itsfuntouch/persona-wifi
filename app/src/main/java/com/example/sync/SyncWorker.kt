@@ -122,40 +122,22 @@ class SyncWorker(
                 }
             }
 
-            // 3. Batch upload unsynced app notifications and per-app frequency stats
+            // 3. Batch upload unsynced app notifications (flat mirror + grouped per-app subcollection)
             if (unsyncedNotifications.isNotEmpty()) {
-                for (chunk in unsyncedNotifications.chunked(BATCH_CHUNK_SIZE)) {
+                for (chunk in unsyncedNotifications.chunked(150)) {
                     val batch = firestore.batch()
                     for (notif in chunk) {
                         val docId = NotificationAnalytics.buildFirestoreDocId(notif)
-                        val targetUrl = com.example.service.WebNotificationDispatcher.extractFirstHttpUrl(
-                            notif.content,
-                            notif.title,
-                            notif.subText
-                        )
-                        val notifRef = userDoc.collection("app_notifications").document(docId)
-                        val payload = hashMapOf<String, Any>(
-                            "localId" to notif.id,
-                            "notificationKey" to notif.notificationKey,
-                            "packageName" to notif.packageName,
-                            "appName" to notif.appName,
-                            "title" to notif.title,
-                            "content" to notif.content,
-                            "subText" to notif.subText,
-                            "channelId" to notif.channelId,
-                            "category" to notif.category,
-                            "postedTimestamp" to notif.postedTimestamp,
-                            "postedDate" to Date(notif.postedTimestamp),
-                            "capturedTimestamp" to notif.capturedTimestamp,
-                            "isGroupSummary" to notif.isGroupSummary,
-                            "isOngoing" to notif.isOngoing,
-                            "dedupeKey" to notif.dedupeKey,
-                            "syncedAt" to FieldValue.serverTimestamp()
-                        )
-                        if (!targetUrl.isNullOrBlank()) {
-                            payload["targetUrl"] = targetUrl
-                        }
-                        batch.set(notifRef, payload, SetOptions.merge())
+                        val appGroupId = NotificationAnalytics.sanitizePackageDocId(notif.packageName)
+                        val payload = NotificationAnalytics.buildNotificationPayload(notif, notif.id)
+
+                        val flatRef = userDoc.collection("app_notifications").document(docId)
+                        val groupedRef = userDoc.collection("notification_stats")
+                            .document(appGroupId)
+                            .collection("notifications")
+                            .document(docId)
+                        batch.set(flatRef, payload, SetOptions.merge())
+                        batch.set(groupedRef, payload, SetOptions.merge())
                     }
                     batch.commit().await()
                     appNotificationDao.markAsSynced(chunk.map { it.id })
@@ -168,20 +150,7 @@ class SyncWorker(
                     for (stat in chunk) {
                         val statRef = userDoc.collection("notification_stats")
                             .document(NotificationAnalytics.sanitizePackageDocId(stat.packageName))
-                        val payload = hashMapOf<String, Any>(
-                            "packageName" to stat.packageName,
-                            "appName" to stat.appName,
-                            "totalCount" to stat.totalCount,
-                            "last24hCount" to stat.last24hCount,
-                            "last7dCount" to stat.last7dCount,
-                            "avgPerDay7d" to stat.avgPerDay,
-                            "lastNotificationTimestamp" to stat.lastTimestamp,
-                            "lastNotificationAt" to Date(stat.lastTimestamp),
-                            "lastTitle" to stat.latestTitle,
-                            "lastContent" to stat.latestContent,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                        batch.set(statRef, payload, SetOptions.merge())
+                        batch.set(statRef, NotificationAnalytics.buildAppStatPayload(stat), SetOptions.merge())
                     }
                     batch.commit().await()
                 }

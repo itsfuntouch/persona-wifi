@@ -18,9 +18,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
- * Captures posted notifications from all installed apps, preserving full headings/titles,
- * expanded body text, conversation messages, and metadata, then stores them locally in Room
- * and optimistically syncs them to Cloud Firestore.
+ * Captures posted and removed notifications from all installed apps, preserving full
+ * headings/titles, expanded body text, preview links and images, live receive time,
+ * and clicked/dismissed lifecycle timestamps. Deduplicates locally in Room and syncs
+ * grouped by app to Cloud Firestore.
  */
 class PersonaNotificationListenerService : NotificationListenerService() {
 
@@ -92,6 +93,53 @@ class PersonaNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    override fun onNotificationRemoved(
+        sbn: StatusBarNotification?,
+        rankingMap: RankingMap?,
+        reason: Int
+    ) {
+        if (sbn == null) return
+        val pkg = sbn.packageName ?: return
+        if (pkg == applicationContext.packageName) return
+
+        val mappedReason = when (reason) {
+            REASON_CLICK -> NotificationAnalytics.REASON_CLICK
+            REASON_CANCEL -> NotificationAnalytics.REASON_CANCEL
+            REASON_CANCEL_ALL -> NotificationAnalytics.REASON_CANCEL_ALL
+            REASON_APP_CANCEL -> NotificationAnalytics.REASON_APP_CANCEL
+            REASON_APP_CANCEL_ALL -> NotificationAnalytics.REASON_APP_CANCEL_ALL
+            REASON_GROUP_SUMMARY_CANCELED -> NotificationAnalytics.REASON_GROUP_SUMMARY_CANCELED
+            REASON_GROUP_OPTIMIZATION -> NotificationAnalytics.REASON_GROUP_OPTIMIZATION
+            REASON_UNAUTOBUNDLED -> NotificationAnalytics.REASON_UNAUTOBUNDLED
+            REASON_SNOOZED -> NotificationAnalytics.REASON_SNOOZED
+            REASON_TIMEOUT -> NotificationAnalytics.REASON_TIMEOUT
+            else -> reason
+        }
+        val outcome = NotificationAnalytics.mapRemovalReason(mappedReason) ?: return
+        val notificationKey = sbn.key ?: "${pkg}_${sbn.id}"
+        val removedAt = System.currentTimeMillis()
+
+        serviceScope.launch {
+            try {
+                val updated = repository.recordNotificationInteraction(
+                    notificationKey = notificationKey,
+                    status = outcome.status,
+                    isClicked = outcome.isClicked,
+                    isDismissed = outcome.isDismissed,
+                    eventTimestamp = removedAt
+                )
+                if (updated > 0) {
+                    Log.d(
+                        TAG,
+                        "Marked $updated notification(s) from $pkg as ${outcome.status} at $removedAt"
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to record removal ($mappedReason) for $pkg", e)
+            }
+        }
+    }
+
     private suspend fun captureStatusBarNotification(sbn: StatusBarNotification): Boolean {
         val pkg = sbn.packageName ?: return false
         if (pkg == applicationContext.packageName) return false
@@ -122,14 +170,23 @@ class PersonaNotificationListenerService : NotificationListenerService() {
         }
         val category = notification.category.orEmpty()
         val postedTime = if (sbn.postTime > 0L) sbn.postTime else System.currentTimeMillis()
+        val capturedAt = System.currentTimeMillis()
         val notificationKey = sbn.key ?: "${pkg}_${sbn.id}"
 
         val dedupeKey = NotificationAnalytics.buildDedupeKey(
             packageName = pkg,
             notificationKey = notificationKey,
+            title = title.ifBlank { appName },
+            content = content
+        )
+
+        val preview = NotificationPreviewExtractor.extract(
+            context = applicationContext,
+            notification = notification,
+            extras = extras,
             title = title,
             content = content,
-            postedTimestamp = postedTime
+            subText = subText
         )
 
         val entity = AppNotificationEntity(
@@ -142,7 +199,16 @@ class PersonaNotificationListenerService : NotificationListenerService() {
             channelId = channelId,
             category = category,
             postedTimestamp = postedTime,
-            capturedTimestamp = System.currentTimeMillis(),
+            capturedTimestamp = capturedAt,
+            lastUpdatedTimestamp = capturedAt,
+            interactionStatus = NotificationAnalytics.STATUS_ACTIVE,
+            clickedTimestamp = null,
+            dismissedTimestamp = null,
+            targetUrl = preview.targetUrl,
+            previewLinksRaw = preview.previewLinksRaw,
+            previewImageDataUrl = preview.previewImageDataUrl,
+            previewImageType = preview.previewImageType,
+            previewImageUri = preview.previewImageUri,
             isGroupSummary = isGroupSummary,
             isOngoing = isOngoing,
             dedupeKey = dedupeKey,
@@ -153,7 +219,11 @@ class PersonaNotificationListenerService : NotificationListenerService() {
         if (insertedId > 0L) {
             _lastCapturedApp.value = appName
             _lastCapturedTimestamp.value = postedTime
-            Log.d(TAG, "Captured notification #$insertedId from $appName ($pkg): ${entity.title}")
+            Log.d(
+                TAG,
+                "Captured notification #$insertedId from $appName ($pkg): ${entity.title} " +
+                    "[links=${preview.previewLinks.size}, img=${preview.previewImageType}]"
+            )
             return true
         }
         return false

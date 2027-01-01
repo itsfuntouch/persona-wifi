@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AppSessionEntity::class,
         AppNotificationEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class PersonaDatabase : RoomDatabase() {
@@ -60,6 +60,44 @@ abstract class PersonaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "ALTER TABLE `app_notifications` ADD COLUMN `lastUpdatedTimestamp` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "UPDATE `app_notifications` SET `lastUpdatedTimestamp` = `postedTimestamp` WHERE `lastUpdatedTimestamp` = 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE `app_notifications` ADD COLUMN `interactionStatus` TEXT NOT NULL DEFAULT 'active'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `app_notifications` ADD COLUMN `clickedTimestamp` INTEGER"
+                )
+                db.execSQL(
+                    "ALTER TABLE `app_notifications` ADD COLUMN `dismissedTimestamp` INTEGER"
+                )
+                db.execSQL(
+                    "ALTER TABLE `app_notifications` ADD COLUMN `targetUrl` TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE `app_notifications` ADD COLUMN `previewLinksRaw` TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE `app_notifications` ADD COLUMN `previewImageDataUrl` TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "ALTER TABLE `app_notifications` ADD COLUMN `previewImageType` TEXT NOT NULL DEFAULT 'none'"
+                )
+                db.execSQL(
+                    "ALTER TABLE `app_notifications` ADD COLUMN `previewImageUri` TEXT NOT NULL DEFAULT ''"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_app_notifications_notificationKey` ON `app_notifications` (`notificationKey`)"
+                )
+            }
+        }
+
         fun getInstance(context: Context): PersonaDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -67,7 +105,7 @@ abstract class PersonaDatabase : RoomDatabase() {
                     PersonaDatabase::class.java,
                     "persona_database"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .fallbackToDestructiveMigration()
                     .build()
                 INSTANCE = instance

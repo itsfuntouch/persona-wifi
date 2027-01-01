@@ -12,14 +12,28 @@ service cloud.firestore {
         && data.title is string
         && data.content is string
         && data.postedTimestamp is number
+        && (!('appGroupId' in data) || (data.appGroupId is string && data.appGroupId.size() > 0))
         && (!('subText' in data) || data.subText is string)
         && (!('targetUrl' in data) || data.targetUrl is string)
+        && (!('previewLinks' in data) || data.previewLinks is list)
+        && (!('previewImageDataUrl' in data) || data.previewImageDataUrl is string)
+        && (!('previewImageType' in data) || data.previewImageType in ['none', 'picture', 'large_icon', 'uri'])
+        && (!('previewImageUri' in data) || data.previewImageUri is string)
         && (!('channelId' in data) || data.channelId is string)
         && (!('category' in data) || data.category is string)
         && (!('notificationKey' in data) || data.notificationKey is string)
         && (!('dedupeKey' in data) || data.dedupeKey is string)
         && (!('isGroupSummary' in data) || data.isGroupSummary is bool)
         && (!('isOngoing' in data) || data.isOngoing is bool)
+        && (!('receivedTimestamp' in data) || data.receivedTimestamp is number)
+        && (!('receivedDate' in data) || data.receivedDate is timestamp)
+        && (!('capturedTimestamp' in data) || data.capturedTimestamp is number)
+        && (!('lastUpdatedTimestamp' in data) || data.lastUpdatedTimestamp is number)
+        && (!('interactionStatus' in data) || data.interactionStatus in ['active', 'clicked', 'dismissed', 'cleared_all', 'app_canceled', 'timeout', 'snoozed', 'removed'])
+        && (!('clickedTimestamp' in data) || data.clickedTimestamp == null || data.clickedTimestamp is number)
+        && (!('clickedDate' in data) || data.clickedDate == null || data.clickedDate is timestamp)
+        && (!('dismissedTimestamp' in data) || data.dismissedTimestamp == null || data.dismissedTimestamp is number)
+        && (!('dismissedDate' in data) || data.dismissedDate == null || data.dismissedDate is timestamp)
         && (!('postedDate' in data) || data.postedDate is timestamp)
         && (!('syncedAt' in data) || data.syncedAt is timestamp);
     }
@@ -30,12 +44,21 @@ service cloud.firestore {
         && data.appName is string
         && data.totalCount is number
         && data.totalCount >= 0
+        && (!('appGroupId' in data) || (data.appGroupId is string && data.appGroupId.size() > 0))
+        && (!('activeCount' in data) || (data.activeCount is number && data.activeCount >= 0))
+        && (!('clickedCount' in data) || (data.clickedCount is number && data.clickedCount >= 0))
+        && (!('dismissedCount' in data) || (data.dismissedCount is number && data.dismissedCount >= 0))
         && (!('last24hCount' in data) || data.last24hCount is number)
         && (!('last7dCount' in data) || data.last7dCount is number)
         && (!('avgPerDay7d' in data) || data.avgPerDay7d is number)
         && (!('lastNotificationTimestamp' in data) || data.lastNotificationTimestamp is number)
+        && (!('lastReceivedTimestamp' in data) || data.lastReceivedTimestamp is number)
+        && (!('lastNotificationAt' in data) || data.lastNotificationAt is timestamp)
         && (!('lastTitle' in data) || data.lastTitle is string)
         && (!('lastContent' in data) || data.lastContent is string)
+        && (!('lastTargetUrl' in data) || data.lastTargetUrl is string)
+        && (!('hasPreviewImage' in data) || data.hasPreviewImage is bool)
+        && (!('lastInteractionStatus' in data) || data.lastInteractionStatus is string)
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
@@ -69,6 +92,11 @@ service cloud.firestore {
       match /notification_stats/{packageId} {
         allow read, delete: if isOwner(userId);
         allow create, update: if isOwner(userId) && isValidNotificationStat(request.resource.data);
+
+        match /notifications/{notificationId} {
+          allow read, delete: if isOwner(userId);
+          allow create, update: if isOwner(userId) && isValidAppNotification(request.resource.data);
+        }
       }
 
       match /web_notifications/{notificationId} {

@@ -23,6 +23,15 @@ interface AppNotificationDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIgnore(notification: AppNotificationEntity): Long
 
+    @Query("SELECT * FROM app_notifications WHERE dedupeKey = :dedupeKey LIMIT 1")
+    suspend fun findByDedupeKey(dedupeKey: String): AppNotificationEntity?
+
+    @Query("SELECT * FROM app_notifications WHERE notificationKey = :notificationKey AND interactionStatus = 'active' ORDER BY postedTimestamp DESC")
+    suspend fun getActiveByNotificationKey(notificationKey: String): List<AppNotificationEntity>
+
+    @Query("SELECT * FROM app_notifications WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): AppNotificationEntity?
+
     @Query("SELECT * FROM app_notifications ORDER BY postedTimestamp DESC")
     fun getAllNotifications(): Flow<List<AppNotificationEntity>>
 
@@ -43,6 +52,25 @@ interface AppNotificationDao {
 
     @Query("SELECT COUNT(*) FROM app_notifications WHERE isSynced = 0")
     suspend fun getUnsyncedCount(): Int
+
+    @Query(
+        """
+        UPDATE app_notifications
+        SET interactionStatus = :status,
+            clickedTimestamp = CASE WHEN :clickedTs IS NOT NULL THEN :clickedTs ELSE clickedTimestamp END,
+            dismissedTimestamp = CASE WHEN :dismissedTs IS NOT NULL THEN :dismissedTs ELSE dismissedTimestamp END,
+            lastUpdatedTimestamp = :updatedTs,
+            isSynced = 0
+        WHERE id IN (:ids)
+        """
+    )
+    suspend fun updateInteraction(
+        ids: List<Long>,
+        status: String,
+        clickedTs: Long?,
+        dismissedTs: Long?,
+        updatedTs: Long
+    )
 
     @Query("UPDATE app_notifications SET isSynced = 1 WHERE id = :id")
     suspend fun markAsSynced(id: Long)
