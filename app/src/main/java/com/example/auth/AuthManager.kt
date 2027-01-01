@@ -2,8 +2,7 @@ package com.example.auth
 
 import android.content.Context
 import android.util.Log
-import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
+import com.example.util.FirebaseBootstrap
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
@@ -24,7 +23,7 @@ class AuthManager(private val context: Context? = null) {
         private const val TAG = "PersonaAuthManager"
     }
 
-    private val appContext: Context? = context?.applicationContext
+    private val appContext: Context? = context?.applicationContext ?: context
     private val initLock = Any()
 
     @Volatile
@@ -48,12 +47,14 @@ class AuthManager(private val context: Context? = null) {
         synchronized(initLock) {
             cachedAuth?.let { return it }
             return try {
-                val firebaseApp = ensureFirebaseApp()
-                val instance = if (firebaseApp != null) {
-                    FirebaseAuth.getInstance(firebaseApp)
-                } else {
-                    FirebaseAuth.getInstance()
+                val initResult = FirebaseBootstrap.ensureInitialized(appContext)
+                val firebaseApp = initResult.app
+                if (firebaseApp == null) {
+                    lastInitError = initResult.diagnosticMessage
+                        ?: "Verify google-services.json and reinstall the app."
+                    return null
                 }
+                val instance = FirebaseAuth.getInstance(firebaseApp)
                 _currentUser.value = instance.currentUser
                 if (!listenerAttached) {
                     instance.addAuthStateListener { fa ->
@@ -72,38 +73,12 @@ class AuthManager(private val context: Context? = null) {
         }
     }
 
-    private fun ensureFirebaseApp(): FirebaseApp? {
-        val ctx = appContext ?: return runCatching { FirebaseApp.getInstance() }.getOrNull()
-        val existingApps = FirebaseApp.getApps(ctx)
-        if (existingApps.isNotEmpty()) {
-            return existingApps.firstOrNull { it.name == FirebaseApp.DEFAULT_APP_NAME }
-                ?: existingApps.first()
-        }
-
-        // Attempt automatic initialization from google-services.json resources
-        val initialized = FirebaseApp.initializeApp(ctx)
-        if (initialized != null) {
-            Log.i(TAG, "FirebaseApp initialized lazily for project: ${initialized.options.projectId}")
-            return initialized
-        }
-
-        // Explicit fallback using generated FirebaseOptions resources
-        val options = FirebaseOptions.fromResource(ctx)
-        if (options != null) {
-            Log.i(TAG, "FirebaseApp initialized from FirebaseOptions resources: ${options.projectId}")
-            return FirebaseApp.initializeApp(ctx, options)
-        }
-
-        Log.e(TAG, "FirebaseOptions.fromResource returned null; google-services.json resources may be missing.")
-        return null
-    }
-
     private fun unavailableMessage(): String {
         val detail = lastInitError?.takeIf { it.isNotBlank() }
         return if (detail != null) {
-            "Firebase Auth is not available ($detail)."
+            "Firebase Auth is not available: $detail"
         } else {
-            "Firebase Auth is not available. Verify google-services.json and restart the app."
+            "Firebase Auth is not available. Verify google-services.json and reinstall the app."
         }
     }
 

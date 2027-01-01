@@ -34,6 +34,7 @@ class PersonaRepository(
     private val appNotificationDao: AppNotificationDao? = null,
     private val firestore: FirebaseFirestore? = null,
     private val auth: FirebaseAuth? = null,
+    private val databaseId: String = "",
     private val externalScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 ) {
     companion object {
@@ -71,7 +72,8 @@ class PersonaRepository(
                     appSessionDao = database.appSessionDao(),
                     appNotificationDao = database.appNotificationDao(),
                     firestore = firestoreInstance,
-                    auth = authInstance
+                    auth = authInstance,
+                    databaseId = dbId
                 )
                 INSTANCE = instance
                 instance
@@ -81,7 +83,11 @@ class PersonaRepository(
 
     private fun resolveFirestore(): FirebaseFirestore? {
         return firestore ?: try {
-            FirebaseFirestore.getInstance()
+            if (databaseId.isNotBlank() && databaseId != "(default)") {
+                FirebaseFirestore.getInstance(databaseId)
+            } else {
+                null
+            }
         } catch (_: Exception) {
             null
         }

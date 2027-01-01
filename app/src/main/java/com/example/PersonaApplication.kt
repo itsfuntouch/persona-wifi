@@ -7,8 +7,7 @@ import com.example.service.DeviceStatusMonitor
 import com.example.service.WebNotificationDispatcher
 import com.example.sync.FirestoreSyncManager
 import com.example.sync.SyncScheduler
-import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
+import com.example.util.FirebaseBootstrap
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +31,7 @@ class PersonaApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        ensureFirebaseInitialized()
+        val firebaseApp = FirebaseBootstrap.ensureInitialized(this).app
 
         // Enqueue fallback periodic batch sync (safety net) every 15 minutes
         SyncScheduler.schedulePeriodicSync(this)
@@ -41,18 +40,20 @@ class PersonaApplication : Application() {
         val deviceMonitor = DeviceStatusMonitor.getInstance(this)
         val webDispatcher = WebNotificationDispatcher.getInstance(this)
 
-        try {
-            val auth = FirebaseAuth.getInstance()
-            auth.addAuthStateListener { firebaseAuth ->
-                val user = firebaseAuth.currentUser
-                if (user != null) {
-                    webDispatcher.startListening(user.uid)
-                } else {
-                    webDispatcher.stopListening()
+        if (firebaseApp != null) {
+            try {
+                val auth = FirebaseAuth.getInstance(firebaseApp)
+                auth.addAuthStateListener { firebaseAuth ->
+                    val user = firebaseAuth.currentUser
+                    if (user != null) {
+                        webDispatcher.startListening(user.uid)
+                    } else {
+                        webDispatcher.stopListening()
+                    }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "Unable to attach AuthStateListener for WebNotificationDispatcher: ${e.message}")
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Unable to attach AuthStateListener for WebNotificationDispatcher: ${e.message}")
         }
 
         // Real-time telemetry change listener: automatically updates Firestore
@@ -62,8 +63,9 @@ class PersonaApplication : Application() {
             telemetrySyncJob = appScope.launch {
                 // Debounce 1.5s to batch rapid intermediate changes smoothly without friction
                 delay(1500)
+                val app = FirebaseBootstrap.ensureInitialized(this@PersonaApplication).app ?: return@launch
                 val user = try {
-                    FirebaseAuth.getInstance().currentUser
+                    FirebaseAuth.getInstance(app).currentUser
                 } catch (_: Exception) {
                     null
                 }
@@ -71,22 +73,6 @@ class PersonaApplication : Application() {
                     syncManager.syncUserProfileAndDeviceTelemetry()
                 }
             }
-        }
-    }
-
-    private fun ensureFirebaseInitialized() {
-        try {
-            if (FirebaseApp.getApps(this).isEmpty()) {
-                val app = FirebaseApp.initializeApp(this)
-                    ?: FirebaseOptions.fromResource(this)?.let { FirebaseApp.initializeApp(this, it) }
-                if (app != null) {
-                    Log.i(TAG, "FirebaseApp initialized for project: ${app.options.projectId}")
-                } else {
-                    Log.e(TAG, "FirebaseApp could not be initialized from google-services resources.")
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to initialize FirebaseApp during Application.onCreate", e)
         }
     }
 }
