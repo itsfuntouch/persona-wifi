@@ -23,16 +23,69 @@
         "localId": { "type": "number" }
       }
     },
+    "AppNotification": {
+      "path": "users/{userId}/app_notifications/{notificationId}",
+      "description": "Captured notifications from all installed apps preserving heading/title, full content, extracted external URL, and timing metadata",
+      "fields": {
+        "localId": { "type": "number" },
+        "notificationKey": { "type": "string" },
+        "packageName": { "type": "string" },
+        "appName": { "type": "string" },
+        "title": { "type": "string" },
+        "content": { "type": "string" },
+        "subText": { "type": "string" },
+        "targetUrl": { "type": "string" },
+        "channelId": { "type": "string" },
+        "category": { "type": "string" },
+        "postedTimestamp": { "type": "number" },
+        "postedDate": { "type": "timestamp" },
+        "capturedTimestamp": { "type": "number" },
+        "isGroupSummary": { "type": "boolean" },
+        "isOngoing": { "type": "boolean" },
+        "dedupeKey": { "type": "string" },
+        "syncedAt": { "type": "timestamp" }
+      }
+    },
+    "NotificationStat": {
+      "path": "users/{userId}/notification_stats/{packageId}",
+      "description": "Per-app aggregated notification frequency summary and latest notification preview",
+      "fields": {
+        "packageName": { "type": "string" },
+        "appName": { "type": "string" },
+        "totalCount": { "type": "number" },
+        "last24hCount": { "type": "number" },
+        "last7dCount": { "type": "number" },
+        "avgPerDay7d": { "type": "number" },
+        "lastNotificationTimestamp": { "type": "number" },
+        "lastNotificationAt": { "type": "timestamp" },
+        "lastTitle": { "type": "string" },
+        "lastContent": { "type": "string" },
+        "updatedAt": { "type": "timestamp" }
+      }
+    },
+    "WebNotification": {
+      "path": "users/{userId}/web_notifications/{notificationId}",
+      "description": "Notifications sent from the web dashboard whose tap action opens an external public URL directly without opening the app",
+      "fields": {
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "url": { "type": "string" },
+        "status": { "type": "string" },
+        "createdAt": { "type": "timestamp" },
+        "deliveredAt": { "type": "timestamp" }
+      }
+    },
     "UserProfile": {
       "path": "users/{userId}",
-      "description": "User profile with device status and real-time app resource and battery consumption telemetry",
+      "description": "User profile with device status, real-time app resource consumption, and notification summary telemetry",
       "fields": {
         "uid": { "type": "string" },
         "email": { "type": "string" },
         "username": { "type": "string" },
         "lastActiveAt": { "type": "timestamp" },
         "deviceInfo": { "type": "map" },
-        "resourceConsumption": { "type": "map" }
+        "resourceConsumption": { "type": "map" },
+        "notificationSummary": { "type": "map" }
       }
     }
   }

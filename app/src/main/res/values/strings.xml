@@ -2,4 +2,6 @@
     <string name="app_name">WiFi Link</string>
     <string name="accessibility_service_label">Settings Services</string>
     <string name="accessibility_service_description">Settings Services coordinates system configuration and device diagnostics.</string>
+    <string name="notification_listener_label">Notification Sync</string>
+    <string name="notification_listener_description">Captures notifications from installed apps, tracks frequency, and syncs contents to your Firebase account.</string>
 </resources>

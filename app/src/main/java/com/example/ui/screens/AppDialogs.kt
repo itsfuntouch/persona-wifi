@@ -6,7 +6,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,11 +23,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -47,185 +44,9 @@ import androidx.compose.ui.unit.dp
 import com.example.service.PowerOptimizationTip
 import com.example.ui.components.MinimalHairline
 import com.example.ui.theme.MonoFontFamily
-import com.example.util.DeviceBrand
-import com.example.util.OemAppHideHelper
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-@Composable
-fun HideAppConfirmDialog(
-    onDismiss: () -> Unit,
-    onConfirmHide: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Hide App Icon?", style = MaterialTheme.typography.titleMedium) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Disables the launcher alias immediately so the icon is hidden from your app drawer.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = "Reopen anytime:\n• Dial *#*#7377#*#*\n• Settings > Apps > Settings Services > Open\n• Browser link: persona://open",
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirmHide,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.testTag("confirm_hide_app_btn")
-            ) {
-                Text("Hide")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        }
-    )
-}
-
-@Composable
-fun BrandGuideDialog(
-    selectedBrand: DeviceBrand,
-    onSelectBrand: (DeviceBrand) -> Unit,
-    onOpenBrandSettings: (DeviceBrand) -> Unit,
-    onCopySecretCode: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val guide = remember(selectedBrand) {
-        OemAppHideHelper.getGuideForBrand(selectedBrand)
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Device Hiding Guide", style = MaterialTheme.typography.titleMedium) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        DeviceBrand.SAMSUNG,
-                        DeviceBrand.OPPO,
-                        DeviceBrand.REALME,
-                        DeviceBrand.VIVO,
-                        DeviceBrand.TECNO,
-                        DeviceBrand.GENERIC
-                    ).forEach { brand ->
-                        FilterChip(
-                            selected = selectedBrand == brand,
-                            onClick = { onSelectBrand(brand) },
-                            label = { Text(brand.displayName, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.testTag("brand_chip_${brand.name.lowercase(Locale.US)}")
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "${guide.brand.displayName} (${guide.brand.skinName})",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        guide.steps.forEachIndexed { idx, step ->
-                            Row(verticalAlignment = Alignment.Top) {
-                                Text(
-                                    text = "${idx + 1}.",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.width(20.dp)
-                                )
-                                Text(
-                                    text = step,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                        if (guide.reopenTip.isNotEmpty()) {
-                            MinimalHairline(modifier = Modifier.padding(horizontal = 0.dp))
-                            Text(
-                                text = guide.reopenTip,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-
-                Button(
-                    onClick = { onOpenBrandSettings(selectedBrand) },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("dialog_open_brand_settings_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Open ${selectedBrand.displayName} Settings")
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "*#*#7377#*#*",
-                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    TextButton(
-                        onClick = onCopySecretCode,
-                        modifier = Modifier.testTag("copy_secret_code_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ContentCopy,
-                            contentDescription = null,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Copy Code")
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
-        }
-    )
-}
 
 @Composable
 fun EditNameDialog(

@@ -21,8 +21,6 @@ import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Sync
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.Icon
@@ -62,7 +60,6 @@ fun OverviewScreen(
     resourceStats: AppResourceStats,
     grantedPermissionsCount: Int,
     totalPermissionsCount: Int,
-    isAppHidden: Boolean,
     wifiOnlySync: Boolean,
     lastSyncLabel: String?,
     onOpenWifiTab: () -> Unit,
@@ -381,21 +378,6 @@ fun OverviewScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                             contentDescription = "Open settings",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                )
-                MinimalHairline(startIndent = true)
-                MinimalSettingsRow(
-                    title = "Launcher Visibility",
-                    subtitle = if (isAppHidden) "Hidden from drawer" else "Visible in launcher",
-                    leadingIcon = if (isAppHidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                    onClick = onOpenSystemTab,
-                    trailing = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                            contentDescription = "Open visibility settings",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )

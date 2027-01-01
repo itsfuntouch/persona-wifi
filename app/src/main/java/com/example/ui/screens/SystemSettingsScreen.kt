@@ -21,8 +21,7 @@ import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.CloudDone
-import androidx.compose.material.icons.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
@@ -30,14 +29,12 @@ import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Thermostat
 import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -55,7 +52,6 @@ import com.example.ui.components.MinimalSectionHeader
 import com.example.ui.components.MinimalSettingsRow
 import com.example.ui.components.MinimalStatusDot
 import com.example.ui.theme.MonoFontFamily
-import com.example.util.DeviceBrand
 import java.util.Locale
 
 @Composable
@@ -69,23 +65,20 @@ fun SystemSettingsScreen(
     isUsageAccessOk: Boolean,
     isBatteryOptimizationsIgnored: Boolean,
     isLocationOk: Boolean,
+    isNotificationAccessOk: Boolean = false,
     resourceStats: AppResourceStats,
-    isAppHidden: Boolean,
-    detectedBrand: DeviceBrand,
     onSignIn: () -> Unit,
     onSignOut: () -> Unit,
     onEditName: () -> Unit,
     onSyncNow: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
+    onOpenNotificationAccessSettings: () -> Unit = {},
     onOpenBatteryOptimizationSettings: () -> Unit,
     onRequestLocationPermission: () -> Unit,
     onOpenPowerTips: () -> Unit,
     onOpenOsBatteryStats: () -> Unit,
     onRefreshResourceStats: () -> Unit,
-    onToggleAppHidden: (Boolean) -> Unit,
-    onOpenOemSettings: () -> Unit,
-    onOpenBrandGuide: () -> Unit,
     onOpenDeviceAppSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -189,6 +182,17 @@ fun SystemSettingsScreen(
                     rowTag = "perm_usage_card",
                     btnTag = "perm_usage_btn",
                     onClick = onOpenUsageAccessSettings
+                )
+                MinimalHairline(startIndent = true)
+                PermissionRow(
+                    title = "Notification Access",
+                    subtitle = "Capture app alerts, contents & frequency",
+                    icon = Icons.Outlined.NotificationsActive,
+                    isGranted = isNotificationAccessOk,
+                    grantedText = "Active",
+                    rowTag = "perm_notification_card",
+                    btnTag = "perm_notification_btn",
+                    onClick = onOpenNotificationAccessSettings
                 )
                 MinimalHairline(startIndent = true)
                 PermissionRow(
@@ -326,45 +330,10 @@ fun SystemSettingsScreen(
             }
         }
 
-        // 4. Visibility & General
+        // 4. General App Info
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MinimalSectionHeader(title = "Visibility & App")
-            MinimalCard(modifier = Modifier.testTag("app_hide_status_card")) {
-                MinimalSettingsRow(
-                    title = "Hide App Icon",
-                    subtitle = if (isAppHidden) "Hidden · Dial *#*#7377#*#* to open" else "Visible in launcher",
-                    leadingIcon = if (isAppHidden) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                    onClick = { onToggleAppHidden(!isAppHidden) },
-                    trailing = {
-                        Switch(
-                            checked = isAppHidden,
-                            onCheckedChange = onToggleAppHidden,
-                            modifier = Modifier.testTag("toggle_app_hide_btn")
-                        )
-                    }
-                )
-                MinimalHairline(startIndent = true)
-                MinimalSettingsRow(
-                    title = "${detectedBrand.displayName} Hiding",
-                    subtitle = "${detectedBrand.skinName} · ${detectedBrand.featureLabel}",
-                    leadingIcon = Icons.Outlined.PhoneAndroid,
-                    onClick = onOpenOemSettings,
-                    modifier = Modifier.testTag("oem_app_hide_card"),
-                    trailing = {
-                        IconButton(
-                            onClick = onOpenBrandGuide,
-                            modifier = Modifier.testTag("open_oem_guide_info_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.HelpOutline,
-                                contentDescription = "Setup guide",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                )
-                MinimalHairline(startIndent = true)
+            MinimalSectionHeader(title = "App")
+            MinimalCard(modifier = Modifier.testTag("app_general_card")) {
                 MinimalSettingsRow(
                     title = "Device App Settings",
                     subtitle = "Storage, notifications, and app info",

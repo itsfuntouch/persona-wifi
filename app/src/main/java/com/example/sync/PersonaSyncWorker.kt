@@ -24,7 +24,7 @@ class PersonaSyncWorker(
 
         return when (val result = syncManager.syncUnsentRecords()) {
             is SyncResult.Success -> {
-                Log.i(TAG, "Sync complete: ${result.visitsSynced} visits, ${result.sessionsSynced} sessions synced.")
+                Log.i(TAG, "Sync complete: ${result.visitsSynced} visits, ${result.sessionsSynced} sessions, ${result.notificationsSynced} notifications synced.")
                 Result.success()
             }
             is SyncResult.NoDataToSync -> {

@@ -11,6 +11,7 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.auth.AuthManager
+import com.example.data.local.AppNotificationEntity
 import com.example.data.local.AppSessionEntity
 import com.example.data.local.PersonaDatabase
 import com.example.data.local.WebVisitEntity
@@ -22,7 +23,12 @@ import com.example.service.BandwidthWindow
 import com.example.service.BatteryStatus
 import com.example.service.DeviceStatusMonitor
 import com.example.service.NetworkStatus
+import com.example.service.NotificationAccessHelper
+import com.example.service.NotificationAnalytics
+import com.example.service.NotificationSummary
+import com.example.service.NotificationTimeWindow
 import com.example.service.PersonaAccessibilityService
+import com.example.service.PersonaNotificationListenerService
 import com.example.service.PowerOptimizationTip
 import com.example.service.UrlExtractor
 import com.example.service.UsageStatsHelper
@@ -31,8 +37,6 @@ import com.example.service.WifiManagementState
 import com.example.sync.FirestoreSyncManager
 import com.example.sync.SyncResult
 import com.example.sync.SyncScheduler
-import com.example.util.DeviceBrand
-import com.example.util.OemAppHideHelper
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -150,17 +154,89 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
             initialValue = emptyList()
         )
 
+    // Notification Tracking State
+    val isNotificationListenerConnected: StateFlow<Boolean> =
+        PersonaNotificationListenerService.isListenerConnected
+
+    private val _isNotificationAccessGranted = MutableStateFlow(
+        NotificationAccessHelper.isNotificationAccessGranted(application)
+    )
+    val isNotificationAccessGranted: StateFlow<Boolean> =
+        _isNotificationAccessGranted.asStateFlow()
+
+    private val _selectedNotificationWindow = MutableStateFlow(NotificationTimeWindow.TODAY)
+    val selectedNotificationWindow: StateFlow<NotificationTimeWindow> =
+        _selectedNotificationWindow.asStateFlow()
+
+    private val _selectedNotificationPackageFilter = MutableStateFlow<String?>(null)
+    val selectedNotificationPackageFilter: StateFlow<String?> =
+        _selectedNotificationPackageFilter.asStateFlow()
+
+    private val _notificationSearchQuery = MutableStateFlow("")
+    val notificationSearchQuery: StateFlow<String> = _notificationSearchQuery.asStateFlow()
+
+    val recentNotifications: StateFlow<List<AppNotificationEntity>> = repository.allAppNotifications
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    val notificationSummary: StateFlow<NotificationSummary> = combine(
+        recentNotifications,
+        _selectedNotificationWindow
+    ) { notifications, window ->
+        NotificationAnalytics.computeSummary(
+            allNotifications = notifications,
+            window = window
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = NotificationAnalytics.computeSummary(emptyList(), NotificationTimeWindow.TODAY)
+    )
+
+    val filteredNotifications: StateFlow<List<AppNotificationEntity>> = combine(
+        recentNotifications,
+        _selectedNotificationWindow,
+        _selectedNotificationPackageFilter,
+        _notificationSearchQuery
+    ) { notifications, window, pkgFilter, query ->
+        NotificationAnalytics.filterNotifications(
+            notifications = notifications,
+            window = window,
+            selectedPackage = pkgFilter,
+            searchQuery = query
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
     // Sync Queue Counts
-    val unsyncedCount: StateFlow<Int> = combine(recentWebVisits, recentAppSessions) { visits, sessions ->
-        visits.count { !it.isSynced } + sessions.count { !it.isSynced }
+    val unsyncedCount: StateFlow<Int> = combine(
+        recentWebVisits,
+        recentAppSessions,
+        recentNotifications
+    ) { visits, sessions, notifications ->
+        visits.count { !it.isSynced } +
+            sessions.count { !it.isSynced } +
+            notifications.count { !it.isSynced }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = 0
     )
 
-    val totalSyncedCount: StateFlow<Int> = combine(recentWebVisits, recentAppSessions) { visits, sessions ->
-        visits.count { it.isSynced } + sessions.count { it.isSynced }
+    val totalSyncedCount: StateFlow<Int> = combine(
+        recentWebVisits,
+        recentAppSessions,
+        recentNotifications
+    ) { visits, sessions, notifications ->
+        visits.count { it.isSynced } +
+            sessions.count { it.isSynced } +
+            notifications.count { it.isSynced }
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
@@ -208,79 +284,12 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     private val _lastSyncTimestamp = MutableStateFlow<Long>(0L)
     val lastSyncTimestamp: StateFlow<Long> = _lastSyncTimestamp.asStateFlow()
 
-    private val _isAppIconHidden = MutableStateFlow(false)
-    val isAppIconHidden: StateFlow<Boolean> = _isAppIconHidden.asStateFlow()
-
     init {
         SyncScheduler.schedulePeriodicSync(application)
-        _isAppIconHidden.value = isAppHidden(application)
         viewModelScope.launch {
             wifiMonitor.refresh()
         }
     }
-
-    companion object {
-        const val LAUNCHER_ALIAS_COMPONENT = "com.example.MainActivityAlias"
-    }
-
-    val detectedBrand: DeviceBrand = OemAppHideHelper.detectDeviceBrand()
-
-    fun refreshAppHiddenState(context: Context) {
-        _isAppIconHidden.value = isAppHidden(context)
-    }
-
-    fun isAppHidden(context: Context): Boolean {
-        return try {
-            val alias = ComponentName(context, LAUNCHER_ALIAS_COMPONENT)
-            val state = context.packageManager.getComponentEnabledSetting(alias)
-            state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED ||
-                    state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER ||
-                    state == PackageManager.COMPONENT_ENABLED_STATE_DISABLED_UNTIL_USED
-        } catch (e: Exception) {
-            Log.e("PersonaViewModel", "Failed to check if app is hidden", e)
-            false
-        }
-    }
-
-    fun setAppHidden(context: Context, hide: Boolean): Boolean {
-        return try {
-            val alias = ComponentName(context, LAUNCHER_ALIAS_COMPONENT)
-            val newState = if (hide) {
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-            } else {
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-            }
-            // Passing flag 0 sends an immediate package changed broadcast so OEM launchers
-            // (Samsung One UI Home, ColorOS, FuntouchOS, HiOS) immediately drop or restore the icon.
-            try {
-                context.packageManager.setComponentEnabledSetting(
-                    alias,
-                    newState,
-                    0
-                )
-            } catch (e: Exception) {
-                Log.w("PersonaViewModel", "Flag 0 threw exception, falling back to DONT_KILL_APP: ${e.message}")
-                context.packageManager.setComponentEnabledSetting(
-                    alias,
-                    newState,
-                    PackageManager.DONT_KILL_APP
-                )
-            }
-            val verified = isAppHidden(context)
-            _isAppIconHidden.value = verified
-            Log.i("PersonaViewModel", "Launcher alias set: hide=$hide, newState=$newState, verified=$verified")
-            true
-        } catch (e: Exception) {
-            Log.e("PersonaViewModel", "Failed to update app launcher component state", e)
-            false
-        }
-    }
-
-    fun openOemHideSettings(context: Context, brand: DeviceBrand = detectedBrand): Boolean {
-        return OemAppHideHelper.openHideSettings(context, brand)
-    }
-
-    fun getOemBrandGuide(brand: DeviceBrand = detectedBrand) = OemAppHideHelper.getGuideForBrand(brand)
 
     fun isAccessibilityServiceEnabled(context: Context): Boolean {
         val expectedServiceName = "${context.packageName}/${PersonaAccessibilityService::class.java.canonicalName}"
@@ -320,8 +329,36 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    fun isNotificationAccessGranted(context: Context): Boolean {
+        return NotificationAccessHelper.isNotificationAccessGranted(context)
+    }
+
+    fun selectNotificationWindow(window: NotificationTimeWindow) {
+        _selectedNotificationWindow.value = window
+    }
+
+    fun selectNotificationPackageFilter(packageName: String?) {
+        _selectedNotificationPackageFilter.value = packageName
+    }
+
+    fun setNotificationSearchQuery(query: String) {
+        _notificationSearchQuery.value = query
+    }
+
+    fun requestNotificationListenerRebind(context: Context) {
+        NotificationAccessHelper.requestRebindIfGranted(context)
+    }
+
+    fun refreshNotificationAccessState(context: Context = getApplication()) {
+        _isNotificationAccessGranted.value = NotificationAccessHelper.isNotificationAccessGranted(context)
+        if (_isNotificationAccessGranted.value) {
+            NotificationAccessHelper.requestRebindIfGranted(context)
+        }
+    }
+
     fun refreshUsageStats() {
         deviceMonitor.refresh()
+        refreshNotificationAccessState(getApplication())
         viewModelScope.launch {
             wifiMonitor.refresh()
         }
@@ -339,7 +376,7 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
                 when (val result = syncManager.syncUnsentRecords()) {
                     is SyncResult.Success -> {
                         _lastSyncTimestamp.value = System.currentTimeMillis()
-                        _lastSyncMessage.value = "Successfully synced ${result.visitsSynced} visits and ${result.sessionsSynced} sessions to Firestore"
+                        _lastSyncMessage.value = "Synced ${result.visitsSynced} visits, ${result.sessionsSynced} sessions, and ${result.notificationsSynced} notifications to Firestore"
                     }
                     is SyncResult.NoDataToSync -> {
                         _lastSyncTimestamp.value = System.currentTimeMillis()
@@ -471,6 +508,19 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.clearAllAppSessions()
             _lastSyncMessage.value = "Cleared all app sessions"
+        }
+    }
+
+    fun deleteNotification(id: Long) {
+        viewModelScope.launch {
+            repository.deleteNotification(id)
+        }
+    }
+
+    fun clearAllNotifications() {
+        viewModelScope.launch {
+            repository.clearAllNotifications()
+            _lastSyncMessage.value = "Cleared local notification log"
         }
     }
 }

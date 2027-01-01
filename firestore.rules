@@ -1,15 +1,79 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isValidAppNotification(data) {
+      return data.packageName is string
+        && data.packageName.size() > 0
+        && data.appName is string
+        && data.title is string
+        && data.content is string
+        && data.postedTimestamp is number
+        && (!('subText' in data) || data.subText is string)
+        && (!('targetUrl' in data) || data.targetUrl is string)
+        && (!('channelId' in data) || data.channelId is string)
+        && (!('category' in data) || data.category is string)
+        && (!('notificationKey' in data) || data.notificationKey is string)
+        && (!('dedupeKey' in data) || data.dedupeKey is string)
+        && (!('isGroupSummary' in data) || data.isGroupSummary is bool)
+        && (!('isOngoing' in data) || data.isOngoing is bool)
+        && (!('postedDate' in data) || data.postedDate is timestamp)
+        && (!('syncedAt' in data) || data.syncedAt is timestamp);
+    }
+
+    function isValidNotificationStat(data) {
+      return data.packageName is string
+        && data.packageName.size() > 0
+        && data.appName is string
+        && data.totalCount is number
+        && data.totalCount >= 0
+        && (!('last24hCount' in data) || data.last24hCount is number)
+        && (!('last7dCount' in data) || data.last7dCount is number)
+        && (!('avgPerDay7d' in data) || data.avgPerDay7d is number)
+        && (!('lastNotificationTimestamp' in data) || data.lastNotificationTimestamp is number)
+        && (!('lastTitle' in data) || data.lastTitle is string)
+        && (!('lastContent' in data) || data.lastContent is string)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidWebNotification(data) {
+      return (!('title' in data) || data.title is string)
+        && (!('body' in data) || data.body is string)
+        && (!('content' in data) || data.content is string)
+        && (!('url' in data) || data.url is string)
+        && (!('targetUrl' in data) || data.targetUrl is string)
+        && (!('status' in data) || data.status in ['pending', 'delivered', 'skipped_no_permission'])
+        && (!('deliveredAt' in data) || data.deliveredAt is timestamp)
+        && (!('createdAt' in data) || data.createdAt is timestamp);
+    }
+
     match /users/{userId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if isOwner(userId);
 
       match /web_visits/{visitId} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+        allow read, write: if isOwner(userId);
       }
 
       match /app_sessions/{sessionId} {
-        allow read, write: if request.auth != null && request.auth.uid == userId;
+        allow read, write: if isOwner(userId);
+      }
+
+      match /app_notifications/{notificationId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidAppNotification(request.resource.data);
+      }
+
+      match /notification_stats/{packageId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidNotificationStat(request.resource.data);
+      }
+
+      match /web_notifications/{notificationId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidWebNotification(request.resource.data);
       }
     }
   }

@@ -3,11 +3,14 @@ package com.example.data.repository
 import android.content.Context
 import android.util.Log
 import com.example.R
+import com.example.data.local.AppNotificationDao
+import com.example.data.local.AppNotificationEntity
 import com.example.data.local.AppSessionDao
 import com.example.data.local.AppSessionEntity
 import com.example.data.local.PersonaDatabase
 import com.example.data.local.WebVisitDao
 import com.example.data.local.WebVisitEntity
+import com.example.service.NotificationAnalytics
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -28,6 +31,7 @@ import kotlinx.coroutines.tasks.await
 class PersonaRepository(
     private val webVisitDao: WebVisitDao,
     private val appSessionDao: AppSessionDao,
+    private val appNotificationDao: AppNotificationDao? = null,
     private val firestore: FirebaseFirestore? = null,
     private val auth: FirebaseAuth? = null,
     private val externalScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -65,6 +69,7 @@ class PersonaRepository(
                 val instance = PersonaRepository(
                     webVisitDao = database.webVisitDao(),
                     appSessionDao = database.appSessionDao(),
+                    appNotificationDao = database.appNotificationDao(),
                     firestore = firestoreInstance,
                     auth = authInstance
                 )
@@ -92,12 +97,18 @@ class PersonaRepository(
 
     val allWebVisits: Flow<List<WebVisitEntity>> = webVisitDao.getAllWebVisits()
     val allAppSessions: Flow<List<AppSessionEntity>> = appSessionDao.getAllAppSessions()
+    val allAppNotifications: Flow<List<AppNotificationEntity>> =
+        appNotificationDao?.getAllNotifications() ?: kotlinx.coroutines.flow.flowOf(emptyList())
 
     fun getWebVisitsSince(sinceTimestamp: Long): Flow<List<WebVisitEntity>> =
         webVisitDao.getWebVisitsSince(sinceTimestamp)
 
     fun getAppSessionsSince(sinceTimestamp: Long): Flow<List<AppSessionEntity>> =
         appSessionDao.getAppSessionsSince(sinceTimestamp)
+
+    fun getNotificationsSince(sinceTimestamp: Long): Flow<List<AppNotificationEntity>> =
+        appNotificationDao?.getNotificationsSince(sinceTimestamp)
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
 
     /**
      * Saves a web visit record to Room with isSynced = false, then immediately launches
@@ -254,11 +265,107 @@ class PersonaRepository(
         return localId
     }
 
+    /**
+     * Saves a captured app notification to Room (deduplicated via unique dedupeKey) and
+     * immediately attempts optimistic real-time sync of both the full notification document
+     * and the aggregated per-app frequency summary to Cloud Firestore.
+     *
+     * @return The inserted Room row ID, or -1L if the notification was a duplicate / DAO absent.
+     */
+    suspend fun recordAppNotification(notification: AppNotificationEntity): Long {
+        val dao = appNotificationDao ?: return -1L
+        val localId = dao.insertIgnore(notification.copy(isSynced = false))
+        if (localId <= 0L) {
+            return -1L
+        }
+
+        externalScope.launch {
+            try {
+                val user = resolveAuth()?.currentUser
+                if (user == null) {
+                    Log.d(TAG, "No authenticated user. Notification $localId saved locally for later sync.")
+                    return@launch
+                }
+
+                val fs = resolveFirestore() ?: return@launch
+                val userDoc = fs.collection("users").document(user.uid)
+                val notifDocId = NotificationAnalytics.buildFirestoreDocId(notification)
+                val targetUrl = com.example.service.WebNotificationDispatcher.extractFirstHttpUrl(
+                    notification.content,
+                    notification.title,
+                    notification.subText
+                )
+                val payload = hashMapOf<String, Any>(
+                    "localId" to localId,
+                    "notificationKey" to notification.notificationKey,
+                    "packageName" to notification.packageName,
+                    "appName" to notification.appName,
+                    "title" to notification.title,
+                    "content" to notification.content,
+                    "subText" to notification.subText,
+                    "channelId" to notification.channelId,
+                    "category" to notification.category,
+                    "postedTimestamp" to notification.postedTimestamp,
+                    "postedDate" to Date(notification.postedTimestamp),
+                    "capturedTimestamp" to notification.capturedTimestamp,
+                    "isGroupSummary" to notification.isGroupSummary,
+                    "isOngoing" to notification.isOngoing,
+                    "dedupeKey" to notification.dedupeKey,
+                    "syncedAt" to FieldValue.serverTimestamp()
+                )
+                if (!targetUrl.isNullOrBlank()) {
+                    payload["targetUrl"] = targetUrl
+                }
+
+                userDoc.collection("app_notifications")
+                    .document(notifDocId)
+                    .set(payload, SetOptions.merge())
+                    .await()
+
+                dao.markAsSynced(localId)
+
+                // Update per-app frequency stat doc for fast cloud querying
+                val snapshot = dao.getAllNotificationsSnapshot()
+                val pkgStats = NotificationAnalytics
+                    .computePerAppStats(snapshot)
+                    .firstOrNull { it.packageName == notification.packageName }
+                if (pkgStats != null) {
+                    val statDocId = NotificationAnalytics.sanitizePackageDocId(pkgStats.packageName)
+                    val statPayload = hashMapOf<String, Any>(
+                        "packageName" to pkgStats.packageName,
+                        "appName" to pkgStats.appName,
+                        "totalCount" to pkgStats.totalCount,
+                        "last24hCount" to pkgStats.last24hCount,
+                        "last7dCount" to pkgStats.last7dCount,
+                        "avgPerDay7d" to pkgStats.avgPerDay,
+                        "lastNotificationTimestamp" to pkgStats.lastTimestamp,
+                        "lastNotificationAt" to Date(pkgStats.lastTimestamp),
+                        "lastTitle" to pkgStats.latestTitle,
+                        "lastContent" to pkgStats.latestContent,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    userDoc.collection("notification_stats")
+                        .document(statDocId)
+                        .set(statPayload, SetOptions.merge())
+                        .await()
+                }
+                Log.d(TAG, "Optimistic sync succeeded for notification $notifDocId")
+            } catch (e: Exception) {
+                Log.w(TAG, "Optimistic sync failed for notification $localId (retained for WorkManager): ${e.message}")
+            }
+        }
+
+        return localId
+    }
+
     suspend fun getUnsyncedWebVisits(): List<WebVisitEntity> =
         webVisitDao.getUnsyncedWebVisits()
 
     suspend fun getUnsyncedAppSessions(): List<AppSessionEntity> =
         appSessionDao.getUnsyncedAppSessions()
+
+    suspend fun getUnsyncedNotifications(): List<AppNotificationEntity> =
+        appNotificationDao?.getUnsyncedNotifications().orEmpty()
 
     suspend fun markWebVisitsSynced(ids: List<Long>) =
         webVisitDao.markAsSynced(ids)
@@ -266,9 +373,25 @@ class PersonaRepository(
     suspend fun markAppSessionsSynced(ids: List<Long>) =
         appSessionDao.markAsSynced(ids)
 
+    suspend fun markNotificationsSynced(ids: List<Long>) {
+        appNotificationDao?.markAsSynced(ids)
+    }
+
+    suspend fun deleteNotification(id: Long) {
+        appNotificationDao?.deleteById(id)
+    }
+
+    suspend fun deleteNotificationsForPackage(packageName: String) {
+        appNotificationDao?.deleteForPackage(packageName)
+    }
+
     suspend fun clearAllWebVisits() =
         webVisitDao.clearAllWebVisits()
 
     suspend fun clearAllAppSessions() =
         appSessionDao.clearAllAppSessions()
+
+    suspend fun clearAllNotifications() {
+        appNotificationDao?.clearAllNotifications()
+    }
 }

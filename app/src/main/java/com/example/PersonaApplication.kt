@@ -4,6 +4,7 @@ import android.app.Application
 import android.util.Log
 import com.example.data.local.PersonaDatabase
 import com.example.service.DeviceStatusMonitor
+import com.example.service.WebNotificationDispatcher
 import com.example.sync.FirestoreSyncManager
 import com.example.sync.SyncScheduler
 import com.google.firebase.FirebaseApp
@@ -18,7 +19,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Application class initializing Firebase defensively, global background WorkManager schedules,
- * and real-time device status synchronization to Cloud Firestore.
+ * web-sent direct-URL notification dispatching, and real-time device status sync to Firestore.
  */
 class PersonaApplication : Application() {
 
@@ -38,6 +39,21 @@ class PersonaApplication : Application() {
 
         val syncManager = FirestoreSyncManager(this, PersonaDatabase.getInstance(this))
         val deviceMonitor = DeviceStatusMonitor.getInstance(this)
+        val webDispatcher = WebNotificationDispatcher.getInstance(this)
+
+        try {
+            val auth = FirebaseAuth.getInstance()
+            auth.addAuthStateListener { firebaseAuth ->
+                val user = firebaseAuth.currentUser
+                if (user != null) {
+                    webDispatcher.startListening(user.uid)
+                } else {
+                    webDispatcher.stopListening()
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Unable to attach AuthStateListener for WebNotificationDispatcher: ${e.message}")
+        }
 
         // Real-time telemetry change listener: automatically updates Firestore
         // whenever charging state, battery percentage, or internet source changes.

@@ -76,13 +76,12 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.service.NotificationAccessHelper
 import com.example.sync.SyncScheduler
 import com.example.ui.PersonaViewModel
 import com.example.ui.components.MinimalStatusDot
-import com.example.ui.screens.BrandGuideDialog
 import com.example.ui.screens.EditNameDialog
 import com.example.ui.screens.EmailPasswordAuthScreen
-import com.example.ui.screens.HideAppConfirmDialog
 import com.example.ui.screens.OverviewScreen
 import com.example.ui.screens.ResourceOptimizationTipsDialog
 import com.example.ui.screens.SystemSettingsScreen
@@ -152,7 +151,6 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         viewModel.recordAppOpened()
         viewModel.refreshUsageStats()
-        viewModel.refreshAppHiddenState(this)
     }
 }
 
@@ -170,7 +168,6 @@ fun PersonaApp(
     val userName by viewModel.userName.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val lastSyncTimestamp by viewModel.lastSyncTimestamp.collectAsStateWithLifecycle()
-    val isAppHidden by viewModel.isAppIconHidden.collectAsStateWithLifecycle()
     val batteryStatus by viewModel.batteryStatus.collectAsStateWithLifecycle()
     val networkStatus by viewModel.networkStatus.collectAsStateWithLifecycle()
     val resourceStats by viewModel.appResourceStats.collectAsStateWithLifecycle()
@@ -178,30 +175,48 @@ fun PersonaApp(
     val selectedBandwidthWindow by viewModel.selectedBandwidthWindow.collectAsStateWithLifecycle()
     val wifiOnlySync by viewModel.wifiOnlySync.collectAsStateWithLifecycle()
     val wifiDataCapGb by viewModel.wifiDataCapGb.collectAsStateWithLifecycle()
+    val isNotificationListenerConnected by viewModel.isNotificationListenerConnected.collectAsStateWithLifecycle()
+    val isNotificationAccessGranted by viewModel.isNotificationAccessGranted.collectAsStateWithLifecycle()
 
     val isAccessibilityConnected by viewModel.isServiceConnected.collectAsStateWithLifecycle()
     val isAccessibilityOk = isAccessibilityConnected || viewModel.isAccessibilityServiceEnabled(context)
     val isUsageAccessOk = viewModel.isUsageAccessGranted(context)
+    val isNotificationAccessOk = isNotificationListenerConnected || isNotificationAccessGranted
     val isBatteryOptimizationsIgnored = viewModel.isBatteryOptimizationIgnored(context)
     val isLocationOk = viewModel.isLocationPermissionGranted(context)
     val grantedPermissionsCount = listOf(
         isAccessibilityOk,
         isUsageAccessOk,
+        isNotificationAccessOk,
         isBatteryOptimizationsIgnored,
         isLocationOk
     ).count { it }
 
     var currentTab by rememberSaveable { mutableStateOf(AppDestination.OVERVIEW) }
     var showAuthDialog by remember { mutableStateOf(false) }
-    var showHideConfirmDialog by remember { mutableStateOf(false) }
-    var showBrandGuideDialog by remember { mutableStateOf(false) }
     var showEditNameDialog by remember { mutableStateOf(false) }
     var showResourceTipsDialog by remember { mutableStateOf(false) }
     var showDataCapDialog by remember { mutableStateOf(false) }
     var nameInput by remember { mutableStateOf("") }
 
-    val detectedBrand = remember { viewModel.detectedBrand }
-    var selectedGuideBrand by remember { mutableStateOf(detectedBrand) }
+    val postNotificationsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        NotificationAccessHelper.openNotificationAccessSettings(context)
+    }
+
+    val openNotificationAccessWithDisplayPermission = {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            postNotificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            NotificationAccessHelper.openNotificationAccessSettings(context)
+        }
+    }
 
     val locationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -415,8 +430,7 @@ fun PersonaApp(
                                 batteryStatus = batteryStatus,
                                 resourceStats = resourceStats,
                                 grantedPermissionsCount = grantedPermissionsCount,
-                                totalPermissionsCount = 4,
-                                isAppHidden = isAppHidden,
+                                totalPermissionsCount = 5,
                                 wifiOnlySync = wifiOnlySync,
                                 lastSyncLabel = lastSyncLabel,
                                 onOpenWifiTab = { currentTab = AppDestination.WIFI },
@@ -483,9 +497,8 @@ fun PersonaApp(
                                 isUsageAccessOk = isUsageAccessOk,
                                 isBatteryOptimizationsIgnored = isBatteryOptimizationsIgnored,
                                 isLocationOk = isLocationOk,
+                                isNotificationAccessOk = isNotificationAccessOk,
                                 resourceStats = resourceStats,
-                                isAppHidden = isAppHidden,
-                                detectedBrand = detectedBrand,
                                 onSignIn = { showAuthDialog = true },
                                 onSignOut = { viewModel.signOut() },
                                 onEditName = {
@@ -499,6 +512,7 @@ fun PersonaApp(
                                 onOpenUsageAccessSettings = {
                                     context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                                 },
+                                onOpenNotificationAccessSettings = openNotificationAccessWithDisplayPermission,
                                 onOpenBatteryOptimizationSettings = {
                                     openBatteryOptimizationRequest(context)
                                 },
@@ -510,27 +524,6 @@ fun PersonaApp(
                                     coroutineScope.launch {
                                         snackbarHostState.showSnackbar("Diagnostics refreshed.")
                                     }
-                                },
-                                onToggleAppHidden = { shouldHide ->
-                                    if (shouldHide) {
-                                        showHideConfirmDialog = true
-                                    } else {
-                                        viewModel.setAppHidden(context, hide = false)
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar("App icon restored to launcher.")
-                                        }
-                                    }
-                                },
-                                onOpenOemSettings = {
-                                    val opened = viewModel.openOemHideSettings(context, detectedBrand)
-                                    if (!opened) {
-                                        selectedGuideBrand = detectedBrand
-                                        showBrandGuideDialog = true
-                                    }
-                                },
-                                onOpenBrandGuide = {
-                                    selectedGuideBrand = detectedBrand
-                                    showBrandGuideDialog = true
                                 },
                                 onOpenDeviceAppSettings = {
                                     val intent = Intent(
@@ -562,45 +555,6 @@ fun PersonaApp(
                 )
             }
         }
-    }
-
-    if (showHideConfirmDialog) {
-        HideAppConfirmDialog(
-            onDismiss = { showHideConfirmDialog = false },
-            onConfirmHide = {
-                val success = viewModel.setAppHidden(context, hide = true)
-                showHideConfirmDialog = false
-                if (success) {
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar("App icon hidden. Dial *#*#7377#*#* to reopen.")
-                    }
-                }
-            }
-        )
-    }
-
-    if (showBrandGuideDialog) {
-        BrandGuideDialog(
-            selectedBrand = selectedGuideBrand,
-            onSelectBrand = { selectedGuideBrand = it },
-            onOpenBrandSettings = { brand ->
-                val opened = viewModel.openOemHideSettings(context, brand)
-                showBrandGuideDialog = false
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar(
-                        if (opened) "Opening ${brand.displayName} settings..."
-                        else "Follow the guide steps to finish setup."
-                    )
-                }
-            },
-            onCopySecretCode = {
-                clipboardManager.setText(AnnotatedString("*#*#7377#*#*"))
-                coroutineScope.launch {
-                    snackbarHostState.showSnackbar("Dial code copied.")
-                }
-            },
-            onDismiss = { showBrandGuideDialog = false }
-        )
     }
 
     if (showEditNameDialog) {

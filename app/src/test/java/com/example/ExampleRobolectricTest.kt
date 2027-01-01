@@ -43,19 +43,5 @@ class ExampleRobolectricTest {
     val restoredState = pm.getComponentEnabledSetting(componentName)
     assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, restoredState)
   }
-
-  @Test
-  fun `persona view model toggles app hidden state correctly`() {
-    val application = ApplicationProvider.getApplicationContext<android.app.Application>()
-    val vm = com.example.ui.PersonaViewModel(application)
-
-    vm.setAppHidden(application, hide = true)
-    org.junit.Assert.assertTrue(vm.isAppHidden(application))
-    org.junit.Assert.assertTrue(vm.isAppIconHidden.value)
-
-    vm.setAppHidden(application, hide = false)
-    org.junit.Assert.assertFalse(vm.isAppHidden(application))
-    org.junit.Assert.assertFalse(vm.isAppIconHidden.value)
-  }
 }
 
