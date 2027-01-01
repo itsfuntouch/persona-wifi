@@ -41,6 +41,14 @@ class SyncWorker(
             return Result.success()
         }
 
+        // Reconcile any pending or overdue scheduled web notifications upon reconnect
+        try {
+            com.example.service.WebNotificationDispatcher.getInstance(applicationContext)
+                .reconcilePendingAndScheduled(user.uid)
+        } catch (e: Exception) {
+            Log.w(TAG, "Web notification reconciliation skipped: ${e.message}")
+        }
+
         val database = PersonaDatabase.getInstance(applicationContext)
         val webVisitDao = database.webVisitDao()
         val appSessionDao = database.appSessionDao()

@@ -4,5 +4,8 @@
       "database": "ai-studio-android-persona-3f9d6163-4e93-411c-bb27-f94ff337dfac",
       "rules": "firestore.rules"
     }
-  ]
+  ],
+  "storage": {
+    "rules": "storage.rules"
+  }
 }

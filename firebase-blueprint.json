@@ -113,14 +113,27 @@
     },
     "WebNotification": {
       "path": "users/{userId}/web_notifications/{notificationId}",
-      "description": "Notifications sent from the web dashboard whose tap action opens an external public URL directly without opening the app",
+      "description": "Immediate or scheduled notifications sent from the web dashboard with optional attached image (JPEG/PNG/WebP, max 10 MB) and direct external URL tap action",
       "fields": {
         "title": { "type": "string" },
         "body": { "type": "string" },
+        "content": { "type": "string" },
         "url": { "type": "string" },
+        "targetUrl": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "imageStoragePath": { "type": "string" },
+        "imageMimeType": { "type": "string" },
+        "imageSizeBytes": { "type": "number" },
+        "imageFileName": { "type": "string" },
+        "scheduledForTimestamp": { "type": "number" },
+        "scheduledFor": { "type": "timestamp" },
+        "timezone": { "type": "string" },
         "status": { "type": "string" },
         "createdAt": { "type": "timestamp" },
-        "deliveredAt": { "type": "timestamp" }
+        "updatedAt": { "type": "timestamp" },
+        "deliveredAt": { "type": "timestamp" },
+        "canceledAt": { "type": "timestamp" },
+        "deliveryError": { "type": "string" }
       }
     },
     "UserProfile": {

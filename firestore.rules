@@ -62,15 +62,26 @@ service cloud.firestore {
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
-    function isValidWebNotification(data) {
+    function isValidWebNotification(data, userId) {
       return (!('title' in data) || data.title is string)
         && (!('body' in data) || data.body is string)
         && (!('content' in data) || data.content is string)
-        && (!('url' in data) || data.url is string)
-        && (!('targetUrl' in data) || data.targetUrl is string)
-        && (!('status' in data) || data.status in ['pending', 'delivered', 'skipped_no_permission'])
-        && (!('deliveredAt' in data) || data.deliveredAt is timestamp)
-        && (!('createdAt' in data) || data.createdAt is timestamp);
+        && (!('url' in data) || data.url == null || data.url is string)
+        && (!('targetUrl' in data) || data.targetUrl == null || data.targetUrl is string)
+        && (!('imageUrl' in data) || data.imageUrl == null || data.imageUrl == '' || (data.imageUrl is string && data.imageUrl.matches('^https?://.*')))
+        && (!('imageStoragePath' in data) || data.imageStoragePath == null || data.imageStoragePath == '' || (data.imageStoragePath is string && data.imageStoragePath.matches('^users/' + userId + '/web_notifications/.*')))
+        && (!('imageMimeType' in data) || data.imageMimeType == null || data.imageMimeType == '' || data.imageMimeType in ['image/jpeg', 'image/png', 'image/webp'])
+        && (!('imageSizeBytes' in data) || data.imageSizeBytes == null || (data.imageSizeBytes is number && data.imageSizeBytes >= 0 && data.imageSizeBytes <= 10485760))
+        && (!('imageFileName' in data) || data.imageFileName == null || data.imageFileName is string)
+        && (!('scheduledForTimestamp' in data) || data.scheduledForTimestamp == null || (data.scheduledForTimestamp is number && data.scheduledForTimestamp >= 0))
+        && (!('scheduledFor' in data) || data.scheduledFor == null || data.scheduledFor is timestamp)
+        && (!('timezone' in data) || data.timezone == null || data.timezone is string)
+        && (!('status' in data) || data.status in ['pending', 'scheduled', 'delivered', 'skipped_no_permission', 'canceled', 'failed'])
+        && (!('deliveredAt' in data) || data.deliveredAt == null || data.deliveredAt is timestamp)
+        && (!('canceledAt' in data) || data.canceledAt == null || data.canceledAt is timestamp)
+        && (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp)
+        && (!('createdAt' in data) || data.createdAt == null || data.createdAt is timestamp)
+        && (!('deliveryError' in data) || data.deliveryError == null || data.deliveryError is string);
     }
 
     match /users/{userId} {
@@ -101,7 +112,7 @@ service cloud.firestore {
 
       match /web_notifications/{notificationId} {
         allow read, delete: if isOwner(userId);
-        allow create, update: if isOwner(userId) && isValidWebNotification(request.resource.data);
+        allow create, update: if isOwner(userId) && isValidWebNotification(request.resource.data, userId);
       }
     }
   }
