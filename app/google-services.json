@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "310569404095",
+    "project_id": "persona-bag",
+    "storage_bucket": "persona-bag.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:310569404095:android:a456fcf8fcfd8bbde9a80a",
+        "android_client_info": {
+          "package_name": "com.aistudio.persona.bgpb"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "310569404095-39sm5b51ebra5fhi756p2e0994bidh80.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.persona.bgpb",
+            "certificate_hash": "58e526aa6b9f3badfda5adefbf5e2999f5ae3fd7"
+          }
+        },
+        {
+          "client_id": "310569404095-oksr60ejtt7o644tuefa7463r0m9khnk.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCpyzodDgQhV5H2aGz07CBlUkYTeVu6d1Y"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "310569404095-oksr60ejtt7o644tuefa7463r0m9khnk.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
