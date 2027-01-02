@@ -5,10 +5,13 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Bundle
 import androidx.test.core.app.ApplicationProvider
 import com.example.service.NotificationImageLoader
+import com.example.service.PersonaNotificationListenerService
 import com.example.service.WebNotificationAction
 import com.example.service.WebNotificationDispatcher
+import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -164,8 +167,15 @@ class WebNotificationDispatcherTest {
             imageBitmap = bitmap
         )
         assertTrue(postedWithImage)
-        val imgNotification = shadowManager.getNotification("notif_with_img".hashCode())
+        val imgNotification = shadowManager.getNotification(
+            WebNotificationDispatcher.buildNotificationTag("notif_with_img"),
+            "notif_with_img".hashCode()
+        )
         assertNotNull(imgNotification)
+        assertEquals(
+            "notif_with_img",
+            imgNotification.extras.getString(WebNotificationDispatcher.EXTRA_WEB_NOTIFICATION_ID)
+        )
         assertEquals(
             Notification.BigPictureStyle::class.java.name,
             imgNotification.extras.getString(Notification.EXTRA_TEMPLATE)
@@ -180,12 +190,91 @@ class WebNotificationDispatcherTest {
             imageBitmap = null
         )
         assertTrue(postedTextFallback)
-        val textNotification = shadowManager.getNotification("notif_text_fallback".hashCode())
+        val textNotification = shadowManager.getNotification(
+            WebNotificationDispatcher.buildNotificationTag("notif_text_fallback"),
+            "notif_text_fallback".hashCode()
+        )
         assertNotNull(textNotification)
+        assertEquals(
+            "notif_text_fallback",
+            textNotification.extras.getString(WebNotificationDispatcher.EXTRA_WEB_NOTIFICATION_ID)
+        )
         assertEquals(
             Notification.BigTextStyle::class.java.name,
             textNotification.extras.getString(Notification.EXTRA_TEMPLATE)
         )
         assertNotNull(textNotification.contentIntent)
+    }
+
+    @Test
+    fun engagementTrackingHelpers_detectOwnAlertsAndExtractDocId() {
+        assertTrue(
+            PersonaNotificationListenerService.isOwnDirectAlert(
+                packageName = "com.example",
+                ownPackageName = "com.example",
+                channelId = WebNotificationDispatcher.CHANNEL_ID
+            )
+        )
+        assertFalse(
+            PersonaNotificationListenerService.isOwnDirectAlert(
+                packageName = "com.example",
+                ownPackageName = "com.example",
+                channelId = "other_channel"
+            )
+        )
+        assertFalse(
+            PersonaNotificationListenerService.isOwnDirectAlert(
+                packageName = "com.other",
+                ownPackageName = "com.example",
+                channelId = WebNotificationDispatcher.CHANNEL_ID
+            )
+        )
+
+        val extrasWithId = Bundle().apply {
+            putString(WebNotificationDispatcher.EXTRA_WEB_NOTIFICATION_ID, "doc_abc123")
+        }
+        assertEquals(
+            "doc_abc123",
+            PersonaNotificationListenerService.extractWebNotificationDocId(extrasWithId, "web_notif_fallback")
+        )
+        assertEquals(
+            "doc_from_tag",
+            PersonaNotificationListenerService.extractWebNotificationDocId(Bundle(), "web_notif_doc_from_tag")
+        )
+        assertNull(
+            PersonaNotificationListenerService.extractWebNotificationDocId(Bundle(), "other_tag")
+        )
+    }
+
+    @Test
+    fun engagementTrackingHelpers_buildExpectedPatchesAndCheckTerminalStatuses() {
+        assertFalse(WebNotificationDispatcher.isTerminalInteractionStatus(null))
+        assertFalse(WebNotificationDispatcher.isTerminalInteractionStatus("active"))
+        assertTrue(WebNotificationDispatcher.isTerminalInteractionStatus("clicked"))
+        assertTrue(WebNotificationDispatcher.isTerminalInteractionStatus("dismissed"))
+        assertTrue(WebNotificationDispatcher.isTerminalInteractionStatus("cleared_all"))
+        assertTrue(WebNotificationDispatcher.isTerminalInteractionStatus("app_canceled"))
+        assertTrue(WebNotificationDispatcher.isTerminalInteractionStatus("timeout"))
+        assertTrue(WebNotificationDispatcher.isTerminalInteractionStatus("snoozed"))
+        assertTrue(WebNotificationDispatcher.isTerminalInteractionStatus("removed"))
+
+        val nowMs = 1_700_000_123_000L
+        val clickedPatch = PersonaNotificationListenerService.buildWebNotificationInteractionPatch("clicked", nowMs)
+        assertEquals("clicked", clickedPatch["interactionStatus"])
+        assertEquals(nowMs, clickedPatch["lastUpdatedTimestamp"])
+        assertEquals(nowMs, clickedPatch["clickedTimestamp"])
+        assertTrue(clickedPatch["clickedDate"] is Timestamp)
+        assertFalse(clickedPatch.containsKey("dismissedTimestamp"))
+        assertFalse(clickedPatch.containsKey("dismissedDate"))
+        assertTrue(clickedPatch.containsKey("updatedAt"))
+
+        val dismissedPatch = PersonaNotificationListenerService.buildWebNotificationInteractionPatch("dismissed", nowMs)
+        assertEquals("dismissed", dismissedPatch["interactionStatus"])
+        assertEquals(nowMs, dismissedPatch["lastUpdatedTimestamp"])
+        assertEquals(nowMs, dismissedPatch["dismissedTimestamp"])
+        assertTrue(dismissedPatch["dismissedDate"] is Timestamp)
+        assertFalse(dismissedPatch.containsKey("clickedTimestamp"))
+        assertFalse(dismissedPatch.containsKey("clickedDate"))
+        assertTrue(dismissedPatch.containsKey("updatedAt"))
     }
 }

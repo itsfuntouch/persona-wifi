@@ -4,9 +4,9 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.os.PowerManager
 import android.provider.Settings
-import android.text.TextUtils
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -17,6 +17,9 @@ import com.example.data.local.PersonaDatabase
 import com.example.data.local.WebVisitEntity
 import com.example.data.repository.PersonaRepository
 import com.example.data.local.UserSettingsManager
+import com.example.service.AccessibilityHealthHelper
+import com.example.service.AccessibilityHealthSnapshot
+import com.example.service.AccessibilityWatchdogWorker
 import com.example.service.AppResourceMonitor
 import com.example.service.AppResourceStats
 import com.example.service.BandwidthWindow
@@ -30,6 +33,7 @@ import com.example.service.NotificationTimeWindow
 import com.example.service.PersonaAccessibilityService
 import com.example.service.PersonaNotificationListenerService
 import com.example.service.PowerOptimizationTip
+import com.example.service.ServiceGuardService
 import com.example.service.UrlExtractor
 import com.example.service.UsageStatsHelper
 import com.example.service.WifiBandwidthMonitor
@@ -131,13 +135,21 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
         return resourceMonitor.getOptimizationTips(stats)
     }
 
-    // Live Service Telemetry
+    // Live Service Telemetry & Health
     val isServiceConnected: StateFlow<Boolean> = PersonaAccessibilityService.isServiceConnected
     val lastCapturedUrl: StateFlow<String?> = PersonaAccessibilityService.lastCapturedUrl
     val lastCapturedDomain: StateFlow<String?> = PersonaAccessibilityService.lastCapturedDomain
     val currentForegroundApp: StateFlow<String?> = PersonaAccessibilityService.currentForegroundApp
     val currentForegroundPackage: StateFlow<String?> = PersonaAccessibilityService.currentForegroundPackage
     val currentSessionStartTime: StateFlow<Long> = PersonaAccessibilityService.currentSessionStartTime
+
+    private val _accessibilityHealth = MutableStateFlow(
+        AccessibilityHealthHelper.getHealthSnapshot(application)
+    )
+    val accessibilityHealth: StateFlow<AccessibilityHealthSnapshot> =
+        _accessibilityHealth.asStateFlow()
+
+    private var accessibilitySettingsObserver: ContentObserver? = null
 
     // Room SQLite Reactive Streams for Firestore Sync Pipeline
     val recentWebVisits: StateFlow<List<WebVisitEntity>> = repository.allWebVisits
@@ -286,27 +298,62 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         SyncScheduler.schedulePeriodicSync(application)
+        AccessibilityWatchdogWorker.schedule(application)
+        accessibilitySettingsObserver = AccessibilityHealthHelper.registerSettingsObserver(application) {
+            refreshAccessibilityHealth()
+        }
+        viewModelScope.launch {
+            PersonaAccessibilityService.isServiceConnected.collect {
+                refreshAccessibilityHealth()
+            }
+        }
+        viewModelScope.launch {
+            ServiceGuardService.isRunning.collect {
+                refreshAccessibilityHealth()
+            }
+        }
         viewModelScope.launch {
             wifiMonitor.refresh()
         }
     }
 
-    fun isAccessibilityServiceEnabled(context: Context): Boolean {
-        val expectedServiceName = "${context.packageName}/${PersonaAccessibilityService::class.java.canonicalName}"
-        val enabledServices = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
+    override fun onCleared() {
+        AccessibilityHealthHelper.unregisterSettingsObserver(getApplication(), accessibilitySettingsObserver)
+        accessibilitySettingsObserver = null
+        super.onCleared()
+    }
 
-        val colonSplitter = TextUtils.SimpleStringSplitter(':')
-        colonSplitter.setString(enabledServices)
-        while (colonSplitter.hasNext()) {
-            val componentName = colonSplitter.next()
-            if (componentName.equals(expectedServiceName, ignoreCase = true)) {
-                return true
-            }
+    fun isAccessibilityServiceEnabled(context: Context): Boolean {
+        return AccessibilityHealthHelper.isAccessibilityEnabledInSettings(context)
+    }
+
+    fun refreshAccessibilityHealth() {
+        val ctx = getApplication<Application>()
+        _accessibilityHealth.value = AccessibilityHealthHelper.getHealthSnapshot(ctx)
+        ServiceGuardService.refreshNotification(ctx)
+    }
+
+    fun setKeepAliveGuardEnabled(enabled: Boolean) {
+        val ctx = getApplication<Application>()
+        AccessibilityHealthHelper.setGuardServiceEnabled(ctx, enabled)
+        if (enabled) {
+            ServiceGuardService.startIfAllowed(ctx)
+        } else {
+            ServiceGuardService.stop(ctx)
         }
-        return false
+        refreshAccessibilityHealth()
+    }
+
+    fun setHealthAlertsEnabled(enabled: Boolean) {
+        val ctx = getApplication<Application>()
+        AccessibilityHealthHelper.setHealthAlertsEnabled(ctx, enabled)
+        refreshAccessibilityHealth()
+    }
+
+    fun runAccessibilityHealthCheckNow() {
+        val ctx = getApplication<Application>()
+        AccessibilityWatchdogWorker.runNow(ctx)
+        refreshAccessibilityHealth()
     }
 
     fun isUsageAccessGranted(context: Context): Boolean {
@@ -359,6 +406,13 @@ class PersonaViewModel(application: Application) : AndroidViewModel(application)
     fun refreshUsageStats() {
         deviceMonitor.refresh()
         refreshNotificationAccessState(getApplication())
+        refreshAccessibilityHealth()
+        if (AccessibilityHealthHelper.isGuardServiceEnabled(getApplication()) &&
+            AccessibilityHealthHelper.isAccessibilityEnabledInSettings(getApplication()) &&
+            !ServiceGuardService.isRunning.value
+        ) {
+            ServiceGuardService.startIfAllowed(getApplication())
+        }
         viewModelScope.launch {
             wifiMonitor.refresh()
         }

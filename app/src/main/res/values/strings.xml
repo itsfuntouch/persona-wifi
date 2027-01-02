@@ -4,4 +4,20 @@
     <string name="accessibility_service_description">Settings Services coordinates system configuration and device diagnostics.</string>
     <string name="notification_listener_label">Notification Sync</string>
     <string name="notification_listener_description">Captures notifications from installed apps, tracks frequency, and syncs contents to your Firebase account.</string>
+    <string name="guard_channel_name">Keep-Alive Guard</string>
+    <string name="guard_channel_desc">Silent status notification that keeps Accessibility running when the screen is off.</string>
+    <string name="guard_notif_title_active">Service Protection Active</string>
+    <string name="guard_notif_body_active">Accessibility is connected and monitored across screen-off and restarts.</string>
+    <string name="guard_notif_title_unbound">Accessibility Needs Reconnect</string>
+    <string name="guard_notif_body_unbound">Enabled in settings, but the system stopped the service. Tap to toggle off and back on.</string>
+    <string name="guard_notif_title_disabled">Accessibility Turned Off</string>
+    <string name="guard_notif_body_disabled">Accessibility permission was disabled. Tap to re-enable it.</string>
+    <string name="health_alert_channel_name">Service Health Alerts</string>
+    <string name="health_alert_channel_desc">Alerts when Accessibility permission is turned off or disconnected by the system.</string>
+    <string name="health_alert_disabled_title">Accessibility was turned off</string>
+    <string name="health_alert_disabled_body">Android or a battery manager disabled Accessibility. Tap to turn it back on.</string>
+    <string name="health_alert_unbound_title">Accessibility stopped responding</string>
+    <string name="health_alert_unbound_body">The service is enabled but unbound by Android. Tap to toggle Accessibility off and on to recover.</string>
+    <string name="health_alert_action_fix">Open Settings</string>
+    <string name="health_alert_action_open_app">Open App</string>
 </resources>

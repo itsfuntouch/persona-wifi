@@ -22,9 +22,12 @@ import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.BatteryStd
 import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.PauseCircleOutline
+import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.Thermostat
@@ -35,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,6 +48,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.service.AccessibilityHealthHelper
+import com.example.service.AccessibilityHealthSnapshot
+import com.example.service.AccessibilityServiceState
 import com.example.service.AppResourceMonitor
 import com.example.service.AppResourceStats
 import com.example.ui.components.MinimalCard
@@ -66,6 +73,8 @@ fun SystemSettingsScreen(
     isBatteryOptimizationsIgnored: Boolean,
     isLocationOk: Boolean,
     isNotificationAccessOk: Boolean = false,
+    accessibilityHealth: AccessibilityHealthSnapshot = AccessibilityHealthSnapshot(),
+    deviceBrandLabel: String = "Android",
     resourceStats: AppResourceStats,
     onSignIn: () -> Unit,
     onSignOut: () -> Unit,
@@ -76,6 +85,11 @@ fun SystemSettingsScreen(
     onOpenNotificationAccessSettings: () -> Unit = {},
     onOpenBatteryOptimizationSettings: () -> Unit,
     onRequestLocationPermission: () -> Unit,
+    onToggleKeepAliveGuard: (Boolean) -> Unit = {},
+    onToggleHealthAlerts: (Boolean) -> Unit = {},
+    onOpenOemPersistenceGuide: () -> Unit = {},
+    onOpenUnusedAppSettings: () -> Unit = {},
+    onRunHealthCheck: () -> Unit = {},
     onOpenPowerTips: () -> Unit,
     onOpenOsBatteryStats: () -> Unit,
     onRefreshResourceStats: () -> Unit,
@@ -165,9 +179,15 @@ fun SystemSettingsScreen(
             MinimalCard(modifier = Modifier.testTag("permissions_group_card")) {
                 PermissionRow(
                     title = "Accessibility",
+                    subtitle = when (accessibilityHealth.state) {
+                        AccessibilityServiceState.ACTIVE -> "Connected and active"
+                        AccessibilityServiceState.ENABLED_UNBOUND -> "Enabled, but unbound by system — tap to reset"
+                        AccessibilityServiceState.DISABLED -> "Turned off — tap to enable"
+                    },
                     icon = Icons.Outlined.Visibility,
-                    isGranted = isAccessibilityOk,
+                    isGranted = accessibilityHealth.state == AccessibilityServiceState.ACTIVE,
                     grantedText = "Active",
+                    actionText = if (accessibilityHealth.state == AccessibilityServiceState.ENABLED_UNBOUND) "Repair" else "Enable",
                     rowTag = "perm_accessibility_card",
                     btnTag = "perm_accessibility_btn",
                     onClick = onOpenAccessibilitySettings
@@ -214,6 +234,163 @@ fun SystemSettingsScreen(
                     rowTag = "perm_location_card",
                     btnTag = "perm_location_btn",
                     onClick = onRequestLocationPermission
+                )
+            }
+        }
+
+        // 2b. Service Persistence & Hardening
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                MinimalSectionHeader(
+                    title = "Service Persistence",
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onRunHealthCheck,
+                    modifier = Modifier.testTag("run_health_check_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "Run persistence check",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            MinimalCard(modifier = Modifier.testTag("service_persistence_card")) {
+                val statusSubtitle = buildString {
+                    append(
+                        when (accessibilityHealth.state) {
+                            AccessibilityServiceState.ACTIVE -> "Bound & monitored across screen-off"
+                            AccessibilityServiceState.ENABLED_UNBOUND -> "OS killed binding — toggle off and on"
+                            AccessibilityServiceState.DISABLED -> "Disabled in Accessibility settings"
+                        }
+                    )
+                    if (!accessibilityHealth.lastDisconnectReason.isNullOrBlank() &&
+                        accessibilityHealth.state != AccessibilityServiceState.ACTIVE
+                    ) {
+                        append(" · ")
+                        append(AccessibilityHealthHelper.formatDisconnectReason(accessibilityHealth.lastDisconnectReason))
+                    }
+                }
+                MinimalSettingsRow(
+                    title = "Accessibility Health",
+                    subtitle = statusSubtitle,
+                    leadingIcon = Icons.Outlined.Shield,
+                    leadingTint = when (accessibilityHealth.state) {
+                        AccessibilityServiceState.ACTIVE -> MaterialTheme.colorScheme.primary
+                        AccessibilityServiceState.ENABLED_UNBOUND -> MaterialTheme.colorScheme.error
+                        AccessibilityServiceState.DISABLED -> MaterialTheme.colorScheme.tertiary
+                    },
+                    onClick = onOpenAccessibilitySettings,
+                    modifier = Modifier.testTag("persistence_health_row"),
+                    trailing = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            MinimalStatusDot(
+                                color = when (accessibilityHealth.state) {
+                                    AccessibilityServiceState.ACTIVE -> MaterialTheme.colorScheme.primary
+                                    AccessibilityServiceState.ENABLED_UNBOUND -> MaterialTheme.colorScheme.error
+                                    AccessibilityServiceState.DISABLED -> MaterialTheme.colorScheme.tertiary
+                                }
+                            )
+                            Text(
+                                text = accessibilityHealth.state.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = when (accessibilityHealth.state) {
+                                    AccessibilityServiceState.ACTIVE -> MaterialTheme.colorScheme.primary
+                                    AccessibilityServiceState.ENABLED_UNBOUND -> MaterialTheme.colorScheme.error
+                                    AccessibilityServiceState.DISABLED -> MaterialTheme.colorScheme.tertiary
+                                }
+                            )
+                        }
+                    }
+                )
+                MinimalHairline(startIndent = true)
+                MinimalSettingsRow(
+                    title = "Keep-Alive Guard",
+                    subtitle = if (accessibilityHealth.isGuardServiceEnabled) {
+                        if (accessibilityHealth.isGuardServiceRunning) {
+                            "Silent foreground service active"
+                        } else {
+                            "Enabled — starts when service runs"
+                        }
+                    } else {
+                        "Off — OS may freeze service when screen locks"
+                    },
+                    leadingIcon = Icons.Outlined.BatterySaver,
+                    leadingTint = if (accessibilityHealth.isGuardServiceEnabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    onClick = { onToggleKeepAliveGuard(!accessibilityHealth.isGuardServiceEnabled) },
+                    modifier = Modifier.testTag("keep_alive_guard_row"),
+                    trailing = {
+                        Switch(
+                            checked = accessibilityHealth.isGuardServiceEnabled,
+                            onCheckedChange = onToggleKeepAliveGuard,
+                            modifier = Modifier.testTag("keep_alive_guard_switch")
+                        )
+                    }
+                )
+                MinimalHairline(startIndent = true)
+                MinimalSettingsRow(
+                    title = "Disconnect Alerts",
+                    subtitle = "Notify if Android disables or unbinds Accessibility",
+                    leadingIcon = Icons.Outlined.NotificationsActive,
+                    leadingTint = if (accessibilityHealth.isHealthAlertsEnabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    onClick = { onToggleHealthAlerts(!accessibilityHealth.isHealthAlertsEnabled) },
+                    modifier = Modifier.testTag("health_alerts_row"),
+                    trailing = {
+                        Switch(
+                            checked = accessibilityHealth.isHealthAlertsEnabled,
+                            onCheckedChange = onToggleHealthAlerts,
+                            modifier = Modifier.testTag("health_alerts_switch")
+                        )
+                    }
+                )
+                MinimalHairline(startIndent = true)
+                MinimalSettingsRow(
+                    title = "$deviceBrandLabel Background Rules",
+                    subtitle = "Autostart, never sleeping & lock in Recents",
+                    leadingIcon = Icons.Outlined.PhoneAndroid,
+                    onClick = onOpenOemPersistenceGuide,
+                    modifier = Modifier.testTag("oem_persistence_guide_row"),
+                    trailing = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                            contentDescription = "Open brand background guide",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                )
+                MinimalHairline(startIndent = true)
+                MinimalSettingsRow(
+                    title = "Unused-App Hibernation",
+                    subtitle = "Turn off 'Pause app activity if unused'",
+                    leadingIcon = Icons.Outlined.PauseCircleOutline,
+                    onClick = onOpenUnusedAppSettings,
+                    modifier = Modifier.testTag("unused_app_hibernation_row"),
+                    trailing = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                            contentDescription = "Open unused app settings",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 )
             }
         }
@@ -374,7 +551,8 @@ private fun PermissionRow(
     rowTag: String,
     btnTag: String,
     onClick: () -> Unit,
-    subtitle: String? = null
+    subtitle: String? = null,
+    actionText: String = "Enable"
 ) {
     MinimalSettingsRow(
         title = title,
@@ -402,7 +580,7 @@ private fun PermissionRow(
                     onClick = onClick,
                     modifier = Modifier.testTag(btnTag)
                 ) {
-                    Text("Enable")
+                    Text(actionText)
                 }
             }
         }

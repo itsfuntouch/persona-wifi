@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -25,6 +26,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.SetOptions
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -58,6 +60,8 @@ class WebNotificationDispatcher private constructor(private val appContext: Cont
     companion object {
         private const val TAG = "WebNotifDispatcher"
         const val CHANNEL_ID = "web_direct_alerts"
+        const val EXTRA_WEB_NOTIFICATION_ID = "web_notification_id"
+        const val NOTIFICATION_TAG_PREFIX = "web_notif_"
         private const val CHANNEL_NAME = "Web Alerts"
         private const val CHANNEL_DESCRIPTION = "Notifications sent from your web dashboard with direct links and images."
 
@@ -75,6 +79,23 @@ class WebNotificationDispatcher private constructor(private val appContext: Cont
             STATUS_CANCELED,
             STATUS_FAILED
         )
+
+        private val TERMINAL_INTERACTION_STATUSES = setOf(
+            NotificationAnalytics.STATUS_CLICKED,
+            NotificationAnalytics.STATUS_DISMISSED,
+            NotificationAnalytics.STATUS_CLEARED_ALL,
+            NotificationAnalytics.STATUS_APP_CANCELED,
+            NotificationAnalytics.STATUS_TIMEOUT,
+            NotificationAnalytics.STATUS_SNOOZED,
+            NotificationAnalytics.STATUS_REMOVED
+        )
+
+        fun buildNotificationTag(docId: String): String = "$NOTIFICATION_TAG_PREFIX$docId"
+
+        fun isTerminalInteractionStatus(status: String?): Boolean {
+            val normalized = status?.trim()?.lowercase(Locale.US).orEmpty()
+            return normalized in TERMINAL_INTERACTION_STATUSES
+        }
 
         private val HTTP_URL_REGEX = Regex(
             """https?://[^\s<>"')\]}]+""",
@@ -449,7 +470,11 @@ class WebNotificationDispatcher private constructor(private val appContext: Cont
                     "deliveredAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                transaction.update(docRef, updates)
+                if (finalCanPost && !isTerminalInteractionStatus(latest.getString("interactionStatus"))) {
+                    updates["interactionStatus"] = NotificationAnalytics.STATUS_ACTIVE
+                    updates["lastUpdatedTimestamp"] = System.currentTimeMillis()
+                }
+                transaction.set(docRef, updates, SetOptions.merge())
 
                 ClaimedNotification(
                     title = title,
@@ -526,6 +551,11 @@ class WebNotificationDispatcher private constructor(private val appContext: Cont
             .setContentText(displayBody)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
+            .addExtras(
+                Bundle().apply {
+                    putString(EXTRA_WEB_NOTIFICATION_ID, notificationKey)
+                }
+            )
 
         if (imageBitmap != null && !imageBitmap.isRecycled) {
             builder.setLargeIcon(imageBitmap)
@@ -551,8 +581,10 @@ class WebNotificationDispatcher private constructor(private val appContext: Cont
             builder.setContentIntent(pendingIntent)
         }
 
+        val notificationTag = buildNotificationTag(notificationKey)
         return try {
             NotificationManagerCompat.from(appContext).notify(
+                notificationTag,
                 notificationKey.hashCode(),
                 builder.build()
             )

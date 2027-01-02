@@ -76,12 +76,14 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.service.AccessibilityHealthHelper
 import com.example.service.NotificationAccessHelper
 import com.example.sync.SyncScheduler
 import com.example.ui.PersonaViewModel
 import com.example.ui.components.MinimalStatusDot
 import com.example.ui.screens.EditNameDialog
 import com.example.ui.screens.EmailPasswordAuthScreen
+import com.example.ui.screens.OemPersistenceGuideDialog
 import com.example.ui.screens.OverviewScreen
 import com.example.ui.screens.ResourceOptimizationTipsDialog
 import com.example.ui.screens.SystemSettingsScreen
@@ -93,6 +95,8 @@ import com.example.ui.screens.openDataUsageSettings
 import com.example.ui.screens.openWifiPanel
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.MyApplicationTheme
+import com.example.util.OemAppHideHelper
+import com.example.util.OemBackgroundHelper
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -178,8 +182,9 @@ fun PersonaApp(
     val isNotificationListenerConnected by viewModel.isNotificationListenerConnected.collectAsStateWithLifecycle()
     val isNotificationAccessGranted by viewModel.isNotificationAccessGranted.collectAsStateWithLifecycle()
 
+    val accessibilityHealth by viewModel.accessibilityHealth.collectAsStateWithLifecycle()
     val isAccessibilityConnected by viewModel.isServiceConnected.collectAsStateWithLifecycle()
-    val isAccessibilityOk = isAccessibilityConnected || viewModel.isAccessibilityServiceEnabled(context)
+    val isAccessibilityOk = isAccessibilityConnected || accessibilityHealth.isEnabledInSettings
     val isUsageAccessOk = viewModel.isUsageAccessGranted(context)
     val isNotificationAccessOk = isNotificationListenerConnected || isNotificationAccessGranted
     val isBatteryOptimizationsIgnored = viewModel.isBatteryOptimizationIgnored(context)
@@ -192,11 +197,15 @@ fun PersonaApp(
         isLocationOk
     ).count { it }
 
+    val deviceBrand = remember { OemAppHideHelper.detectDeviceBrand() }
+    val oemPersistenceGuide = remember(deviceBrand) { OemBackgroundHelper.getPersistenceGuide(deviceBrand) }
+
     var currentTab by rememberSaveable { mutableStateOf(AppDestination.OVERVIEW) }
     var showAuthDialog by remember { mutableStateOf(false) }
     var showEditNameDialog by remember { mutableStateOf(false) }
     var showResourceTipsDialog by remember { mutableStateOf(false) }
     var showDataCapDialog by remember { mutableStateOf(false) }
+    var showOemGuideDialog by remember { mutableStateOf(false) }
     var nameInput by remember { mutableStateOf("") }
 
     val postNotificationsLauncher = rememberLauncherForActivityResult(
@@ -498,6 +507,8 @@ fun PersonaApp(
                                 isBatteryOptimizationsIgnored = isBatteryOptimizationsIgnored,
                                 isLocationOk = isLocationOk,
                                 isNotificationAccessOk = isNotificationAccessOk,
+                                accessibilityHealth = accessibilityHealth,
+                                deviceBrandLabel = deviceBrand.displayName,
                                 resourceStats = resourceStats,
                                 onSignIn = { showAuthDialog = true },
                                 onSignOut = { viewModel.signOut() },
@@ -507,7 +518,7 @@ fun PersonaApp(
                                 },
                                 onSyncNow = { viewModel.triggerSyncNow() },
                                 onOpenAccessibilitySettings = {
-                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                    AccessibilityHealthHelper.openAccessibilitySettings(context)
                                 },
                                 onOpenUsageAccessSettings = {
                                     context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
@@ -517,6 +528,34 @@ fun PersonaApp(
                                     openBatteryOptimizationRequest(context)
                                 },
                                 onRequestLocationPermission = requestLocationPermission,
+                                onToggleKeepAliveGuard = { enabled ->
+                                    viewModel.setKeepAliveGuardEnabled(enabled)
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            if (enabled) "Keep-Alive Guard enabled."
+                                            else "Keep-Alive Guard turned off."
+                                        )
+                                    }
+                                },
+                                onToggleHealthAlerts = { enabled ->
+                                    viewModel.setHealthAlertsEnabled(enabled)
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            if (enabled) "Disconnect alerts enabled."
+                                            else "Disconnect alerts turned off."
+                                        )
+                                    }
+                                },
+                                onOpenOemPersistenceGuide = { showOemGuideDialog = true },
+                                onOpenUnusedAppSettings = {
+                                    AccessibilityHealthHelper.openUnusedAppSettings(context)
+                                },
+                                onRunHealthCheck = {
+                                    viewModel.runAccessibilityHealthCheckNow()
+                                    coroutineScope.launch {
+                                        snackbarHostState.showSnackbar("Accessibility health check started.")
+                                    }
+                                },
                                 onOpenPowerTips = { showResourceTipsDialog = true },
                                 onOpenOsBatteryStats = { openBatteryUsageSettings(context) },
                                 onRefreshResourceStats = {
@@ -600,6 +639,19 @@ fun PersonaApp(
                 }
             },
             onDismiss = { showDataCapDialog = false }
+        )
+    }
+
+    if (showOemGuideDialog) {
+        OemPersistenceGuideDialog(
+            guide = oemPersistenceGuide,
+            onOpenBrandSettings = {
+                OemBackgroundHelper.openOemBackgroundSettings(context, deviceBrand)
+            },
+            onOpenUnusedApps = {
+                AccessibilityHealthHelper.openUnusedAppSettings(context)
+            },
+            onDismiss = { showOemGuideDialog = false }
         )
     }
 }

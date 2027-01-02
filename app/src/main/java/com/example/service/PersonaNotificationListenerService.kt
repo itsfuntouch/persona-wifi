@@ -6,8 +6,17 @@ import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import com.example.R
 import com.example.data.local.AppNotificationEntity
 import com.example.data.repository.PersonaRepository
+import com.example.util.FirebaseBootstrap
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
+import java.util.Date
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 /**
  * Captures posted and removed notifications from all installed apps, preserving full
@@ -45,6 +55,49 @@ class PersonaNotificationListenerService : NotificationListenerService() {
         private val NOISY_ONGOING_PACKAGES = setOf(
             "com.android.systemui"
         )
+
+        fun isOwnDirectAlert(
+            packageName: String?,
+            ownPackageName: String,
+            channelId: String?
+        ): Boolean {
+            return packageName == ownPackageName &&
+                channelId == WebNotificationDispatcher.CHANNEL_ID
+        }
+
+        fun extractWebNotificationDocId(extras: Bundle?, tag: String?): String? {
+            val fromExtra = extras
+                ?.getString(WebNotificationDispatcher.EXTRA_WEB_NOTIFICATION_ID)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+            if (fromExtra != null) return fromExtra
+
+            val prefix = WebNotificationDispatcher.NOTIFICATION_TAG_PREFIX
+            if (tag != null && tag.startsWith(prefix)) {
+                return tag.removePrefix(prefix).trim().takeIf { it.isNotEmpty() }
+            }
+            return null
+        }
+
+        fun buildWebNotificationInteractionPatch(
+            mappedStatus: String,
+            nowMs: Long
+        ): HashMap<String, Any> {
+            val nowTs = Timestamp(Date(nowMs))
+            val patch = hashMapOf<String, Any>(
+                "interactionStatus" to mappedStatus,
+                "lastUpdatedTimestamp" to nowMs,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (mappedStatus == NotificationAnalytics.STATUS_CLICKED) {
+                patch["clickedTimestamp"] = nowMs
+                patch["clickedDate"] = nowTs
+            } else {
+                patch["dismissedTimestamp"] = nowMs
+                patch["dismissedDate"] = nowTs
+            }
+            return patch
+        }
     }
 
     override fun onCreate() {
@@ -84,6 +137,18 @@ class PersonaNotificationListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
+        val channelId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            sbn.notification?.channelId
+        } else {
+            null
+        }
+        if (isOwnDirectAlert(sbn.packageName, applicationContext.packageName, channelId)) {
+            val docId = extractWebNotificationDocId(sbn.notification?.extras, sbn.tag)
+            if (docId != null) {
+                Log.d(TAG, "Observed own web_direct_alerts post for docId=$docId (skipping Room/app_notifications)")
+            }
+            return
+        }
         serviceScope.launch {
             try {
                 captureStatusBarNotification(sbn)
@@ -100,7 +165,13 @@ class PersonaNotificationListenerService : NotificationListenerService() {
     ) {
         if (sbn == null) return
         val pkg = sbn.packageName ?: return
-        if (pkg == applicationContext.packageName) return
+
+        val channelId = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            sbn.notification?.channelId
+        } else {
+            null
+        }
+        val isOwnDirectAlert = isOwnDirectAlert(pkg, applicationContext.packageName, channelId)
 
         val mappedReason = when (reason) {
             REASON_CLICK -> NotificationAnalytics.REASON_CLICK
@@ -115,6 +186,19 @@ class PersonaNotificationListenerService : NotificationListenerService() {
             REASON_TIMEOUT -> NotificationAnalytics.REASON_TIMEOUT
             else -> reason
         }
+
+        if (isOwnDirectAlert) {
+            val docId = extractWebNotificationDocId(sbn.notification?.extras, sbn.tag) ?: return
+            val outcome = NotificationAnalytics.mapRemovalReason(mappedReason) ?: return
+            val nowMs = System.currentTimeMillis()
+            serviceScope.launch {
+                recordOwnWebNotificationInteraction(docId, outcome.status, nowMs)
+            }
+            return
+        }
+
+        if (pkg == applicationContext.packageName) return
+
         val outcome = NotificationAnalytics.mapRemovalReason(mappedReason) ?: return
         val notificationKey = sbn.key ?: "${pkg}_${sbn.id}"
         val removedAt = System.currentTimeMillis()
@@ -137,6 +221,37 @@ class PersonaNotificationListenerService : NotificationListenerService() {
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to record removal ($mappedReason) for $pkg", e)
             }
+        }
+    }
+
+    private suspend fun recordOwnWebNotificationInteraction(
+        docId: String,
+        mappedStatus: String,
+        nowMs: Long
+    ) {
+        try {
+            FirebaseBootstrap.ensureInitialized(applicationContext)
+            val user = Firebase.auth.currentUser ?: return
+            val dbId = try {
+                applicationContext.getString(R.string.firestore_database_id)
+            } catch (_: Exception) {
+                ""
+            }
+            if (dbId.isBlank() || dbId == "(default)") return
+
+            val firestore = FirebaseFirestore.getInstance(dbId)
+            val patch = buildWebNotificationInteractionPatch(mappedStatus, nowMs)
+
+            firestore.collection("users")
+                .document(user.uid)
+                .collection("web_notifications")
+                .document(docId)
+                .set(patch, SetOptions.merge())
+                .await()
+
+            Log.d(TAG, "Updated web_notifications/$docId interactionStatus=$mappedStatus")
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to update web_notifications/$docId interactionStatus=$mappedStatus: ${e.message}")
         }
     }
 

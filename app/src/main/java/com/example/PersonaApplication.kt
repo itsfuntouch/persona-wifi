@@ -3,7 +3,10 @@ package com.example
 import android.app.Application
 import android.util.Log
 import com.example.data.local.PersonaDatabase
+import com.example.service.AccessibilityHealthHelper
+import com.example.service.AccessibilityWatchdogWorker
 import com.example.service.DeviceStatusMonitor
+import com.example.service.ServiceGuardService
 import com.example.service.WebNotificationDispatcher
 import com.example.sync.FirestoreSyncManager
 import com.example.sync.SyncScheduler
@@ -33,8 +36,16 @@ class PersonaApplication : Application() {
         super.onCreate()
         val firebaseApp = FirebaseBootstrap.ensureInitialized(this).app
 
-        // Enqueue fallback periodic batch sync (safety net) every 15 minutes
-        SyncScheduler.schedulePeriodicSync(this)
+        // Enqueue fallback periodic batch sync (safety net) and accessibility watchdog every 15 minutes
+        if (AccessibilityHealthHelper.isUserUnlocked(this)) {
+            SyncScheduler.schedulePeriodicSync(this)
+            AccessibilityWatchdogWorker.schedule(this)
+            if (AccessibilityHealthHelper.isGuardServiceEnabled(this) &&
+                AccessibilityHealthHelper.isAccessibilityEnabledInSettings(this)
+            ) {
+                ServiceGuardService.startIfAllowed(this)
+            }
+        }
 
         val syncManager = FirestoreSyncManager(this, PersonaDatabase.getInstance(this))
         val deviceMonitor = DeviceStatusMonitor.getInstance(this)

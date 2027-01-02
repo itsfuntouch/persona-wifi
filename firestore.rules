@@ -81,7 +81,13 @@ service cloud.firestore {
         && (!('canceledAt' in data) || data.canceledAt == null || data.canceledAt is timestamp)
         && (!('updatedAt' in data) || data.updatedAt == null || data.updatedAt is timestamp)
         && (!('createdAt' in data) || data.createdAt == null || data.createdAt is timestamp)
-        && (!('deliveryError' in data) || data.deliveryError == null || data.deliveryError is string);
+        && (!('deliveryError' in data) || data.deliveryError == null || data.deliveryError is string)
+        && (!('interactionStatus' in data) || data.interactionStatus == null || data.interactionStatus in ['active', 'clicked', 'dismissed', 'cleared_all', 'app_canceled', 'timeout', 'snoozed', 'removed'])
+        && (!('lastUpdatedTimestamp' in data) || data.lastUpdatedTimestamp == null || data.lastUpdatedTimestamp is number)
+        && (!('clickedTimestamp' in data) || data.clickedTimestamp == null || data.clickedTimestamp is number)
+        && (!('clickedDate' in data) || data.clickedDate == null || data.clickedDate is timestamp)
+        && (!('dismissedTimestamp' in data) || data.dismissedTimestamp == null || data.dismissedTimestamp is number)
+        && (!('dismissedDate' in data) || data.dismissedDate == null || data.dismissedDate is timestamp);
     }
 
     match /users/{userId} {
